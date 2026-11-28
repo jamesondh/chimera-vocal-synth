@@ -417,8 +417,16 @@ pub fn consonants(a: &[String]) -> Result<(), String> {
                 continue;
             }
             let target = area * body.scale * body.scale;
+            // the same place `phoneme` articulates, so the area is solved where the gap is
+            let mut targets = p.targets;
+            let dx = chimera::phonetics::inventory::place_dx(p.ipa, body.scale);
+            if dx != 0.0 {
+                if let Some(x) = targets.get(ArticKey::TtX) {
+                    targets.set(ArticKey::TtX, x + dx);
+                }
+            }
             let mut min_area = |v: f64| -> f64 {
-                let mut a = p.targets.apply_to(&ctx);
+                let mut a = targets.apply_to(&ctx);
                 a.set(key, v);
                 air.apply(&a, 0.0);
                 let mut m = f64::INFINITY;
@@ -430,7 +438,7 @@ pub fn consonants(a: &[String]) -> Result<(), String> {
                 m
             };
             // search direction: area decreases as the coordinate moves toward closure
-            let base = p.targets.get(key).unwrap_or(f64::NAN);
+            let base = targets.get(key).unwrap_or(f64::NAN);
             let (mut lo, mut hi) = (base - 1.2, base + 1.2);
             let decreasing = min_area(hi) < min_area(lo); // area falls as value rises?
             for _ in 0..40 {

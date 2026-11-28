@@ -266,6 +266,18 @@ fn by_ipa(ipa: &str) -> Option<&'static PhonemeDef> {
 /// Phoneme definition with calibrated targets for a body (falls back to defaults); between
 /// presets the calibrated targets blend by the body's weights. Allocates nothing (the definition
 /// is `Copy`).
+/// How far toward the lips /ʃ ʒ/'s constriction moves, in template cm, for a body of tract
+/// `scale`: the front cavity runs from the constriction to the lips, so it shortens with the
+/// head, and a single template place otherwise leaves the smaller bodies with the adult male's
+/// front-cavity length -- and his resonance, which is why their centroid stayed at his 3.5 kHz.
+/// `phoneme` and `calibrate consonants` share this, so the constriction area is solved at the
+/// place the engine articulates.
+pub fn place_dx(ipa: &str, scale: f64) -> f64 {
+    // only down to the female's 0.9: the child's head puts the same tip in contact with the palate
+    // (area 0 at every height the solve tries), which needs its own answer.
+    if (ipa == "ʃ" || ipa == "ʒ") && scale >= 0.86 { 6.0 * (1.0 - scale) } else { 0.0 }
+}
+
 pub fn phoneme(ipa: &str, body: BodyMix) -> Option<PhonemeDef> {
     let p = by_ipa(ipa)?;
     let of = |b: BodyName| match CAL.get(b.as_str()).and_then(|t| t.get(ipa)) {
@@ -281,6 +293,12 @@ pub fn phoneme(ipa: &str, body: BodyMix) -> Option<PhonemeDef> {
         Some(b) => of(b),
         None => ArticPatch::blend(&body.weights().map(|(b, w)| (w, of(b)))),
     };
+    let dx = place_dx(&out.ipa, body.blend(|b| b.body().scale));
+    if dx != 0.0 {
+        if let Some(x) = out.targets.get(TtX) {
+            out.targets.set(TtX, x + dx);
+        }
+    }
     Some(out)
 }
 
