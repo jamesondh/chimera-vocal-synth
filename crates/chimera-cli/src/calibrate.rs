@@ -6,7 +6,7 @@ use crate::js::{Json, fixed, pad_end, pad_start};
 use crate::repo_path;
 use chimera::airway::frequency::{find_peaks, transfer_function};
 use chimera::anatomy::human::{
-    ArticKey, BODY_CHILD, BODY_FEMALE, BODY_MALE, HumanArtic, HumanBody, NEUTRAL, rest_tip,
+    ArticKey, BODY_CHILD, BODY_FEMALE, BODY_MALE, BodyName, HumanArtic, HumanBody, NEUTRAL, rest_tip,
 };
 use chimera::math::{js_max, js_min, js_round, ln, pow};
 use chimera::phonetics::inventory::consonants as inventory;
@@ -419,7 +419,7 @@ pub fn consonants(a: &[String]) -> Result<(), String> {
             let target = area * body.scale * body.scale;
             // the same place `phoneme` articulates, so the area is solved where the gap is
             let mut targets = p.targets;
-            let dx = chimera::phonetics::inventory::place_dx(p.ipa, body.scale);
+            let dx = chimera::phonetics::inventory::place_dx(p.ipa, BodyName::parse(name));
             if dx != 0.0 {
                 if let Some(x) = targets.get(ArticKey::TtX) {
                     targets.set(ArticKey::TtX, x + dx);

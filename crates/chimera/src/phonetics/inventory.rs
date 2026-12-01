@@ -263,21 +263,22 @@ fn by_ipa(ipa: &str) -> Option<&'static PhonemeDef> {
     BASE.iter().rev().find(|p| p.ipa == ipa)
 }
 
+/// How far toward the lips /ʃ ʒ/'s constriction moves for a body preset, in template cm: the
+/// front cavity runs from the constriction to the lips, so it shortens with the head, and a single
+/// template place otherwise leaves the smaller bodies with the adult male's front-cavity length
+/// -- and his resonance, which is why their centroid stayed at his 3.5 kHz. Only the female moves:
+/// at the child's scale the same tip is in contact with the palate at every height the calibrator
+/// tries, which needs its own answer. `phoneme` blends this with the calibrated heights' weights,
+/// and `calibrate consonants` uses the preset's own value, so the area is solved at the place the
+/// engine articulates.
+pub fn place_dx(ipa: &str, body: BodyName) -> f64 {
+    // six cm of front cavity times the female head's 10 % shorter scale
+    if (ipa == "ʃ" || ipa == "ʒ") && body == BodyName::Female { 0.6 } else { 0.0 }
+}
+
 /// Phoneme definition with calibrated targets for a body (falls back to defaults); between
 /// presets the calibrated targets blend by the body's weights. Allocates nothing (the definition
 /// is `Copy`).
-/// How far toward the lips /ʃ ʒ/'s constriction moves, in template cm, for a body of tract
-/// `scale`: the front cavity runs from the constriction to the lips, so it shortens with the
-/// head, and a single template place otherwise leaves the smaller bodies with the adult male's
-/// front-cavity length -- and his resonance, which is why their centroid stayed at his 3.5 kHz.
-/// `phoneme` and `calibrate consonants` share this, so the constriction area is solved at the
-/// place the engine articulates.
-pub fn place_dx(ipa: &str, scale: f64) -> f64 {
-    // only down to the female's 0.9: the child's head puts the same tip in contact with the palate
-    // (area 0 at every height the solve tries), which needs its own answer.
-    if (ipa == "ʃ" || ipa == "ʒ") && scale >= 0.86 { 6.0 * (1.0 - scale) } else { 0.0 }
-}
-
 pub fn phoneme(ipa: &str, body: BodyMix) -> Option<PhonemeDef> {
     let p = by_ipa(ipa)?;
     let of = |b: BodyName| match CAL.get(b.as_str()).and_then(|t| t.get(ipa)) {
@@ -293,7 +294,7 @@ pub fn phoneme(ipa: &str, body: BodyMix) -> Option<PhonemeDef> {
         Some(b) => of(b),
         None => ArticPatch::blend(&body.weights().map(|(b, w)| (w, of(b)))),
     };
-    let dx = place_dx(&out.ipa, body.blend(|b| b.body().scale));
+    let dx = body.blend(|b| place_dx(out.ipa, b));
     if dx != 0.0 {
         if let Some(x) = out.targets.get(TtX) {
             out.targets.set(TtX, x + dx);
