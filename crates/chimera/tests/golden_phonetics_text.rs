@@ -123,7 +123,10 @@ fn songs_and_vowel_data_match_typescript() {
     let mut f = Vec::new();
     // the fixture has the TypeScript engine's songs; later ones are checked in their own tests
     let ts = fx["songs"].as_array().unwrap().len();
-    check("demo songs", &fx["songs"], &songs::DEMO_SONGS[..ts], &mut f);
+    // and no languages: each song's lang came later
+    let mut ours = serde_json::to_value(&songs::DEMO_SONGS[..ts]).unwrap();
+    ours.as_array_mut().unwrap().iter_mut().for_each(|s| drop(s.as_object_mut().unwrap().remove("lang")));
+    check("demo songs", &fx["songs"], ours, &mut f);
     check("vowel refs", &fx["vowels"], vowel_data::VOWELS, &mut f);
     report("data", 2, f);
 }

@@ -127,6 +127,7 @@ fn vibrato_gesture(t0: f64, t1: f64, depth: f64, tag: Option<f64>) -> Gesture {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SungNote {
+    /// the pitch; 0 or below is a rest (`is_rest`): silence for its beats, its syllable unsung
     pub midi: f64,
     /// length in beats
     pub beats: f64,
@@ -191,8 +192,60 @@ fn medial_glide(syl: &Syllable) -> f64 {
     MEDIAL_GLIDE + voice_lag(syl)
 }
 
-/// Plan a whole melody: one utterance per phrase, so each phrase gets its own breath.
+impl SungNote {
+    /// a rest: silence for its beats (MIDI 0 or below, as in `chimera render notes`)
+    pub fn is_rest(&self) -> bool {
+        self.midi <= 0.0
+    }
+}
+
+/// Plan a whole melody: one utterance per phrase, so each phrase gets its own breath. A rest
+/// (`SungNote::is_rest`) is silence: the notes either side of it are planned apart, each run from
+/// its own first beat, as `render notes` does, so the run before it ends as a call's last phrase
+/// does (held to its end, the breath taken from the rest), except that what it leaves sounding
+/// (the breath, a nasal coda's hold) is cut back before the next run's first sound, as it is
+/// before a phrase inside a run. A melody without rests plans as before.
 pub fn plan_song(notes: &[SungNote], o: &SongOptions) -> Plan {
+    if !notes.iter().any(SungNote::is_rest) {
+        return plan_sounding(notes, o, None);
+    }
+    let beat = 60.0 / o.bpm;
+    // the runs of sounding notes, each from its first beat
+    let mut runs: Vec<(f64, Vec<SungNote>)> = Vec::new();
+    let mut t = o.t0;
+    let mut after_rest = true;
+    for n in notes {
+        if n.is_rest() {
+            after_rest = true;
+        } else {
+            if after_rest {
+                runs.push((t, Vec::new()));
+                after_rest = false;
+            }
+            runs.last_mut().unwrap().1.push(n.clone());
+        }
+        t += n.beats * beat;
+    }
+    // planned last to first, so each run knows when the one after it starts to sound
+    let mut plans: Vec<Plan> = Vec::with_capacity(runs.len());
+    let mut next: Option<f64> = None;
+    for (from, run) in runs.iter().rev() {
+        let p = plan_sounding(run, &SongOptions { t0: *from, ..o.clone() }, next);
+        next = p.segments.iter().map(|s| s.t0).reduce(js_min);
+        plans.push(p);
+    }
+    let mut plan = Plan { gestures: Vec::new(), segments: Vec::new(), end: t };
+    for p in plans.into_iter().rev() {
+        plan.gestures.extend(p.gestures);
+        plan.segments.extend(p.segments);
+        plan.end = js_max(plan.end, p.end);
+    }
+    plan
+}
+
+/// [`plan_song`] for notes that all sound; `then`: when the next run (after a rest) starts to
+/// sound, so this run's last phrase leaves it room as a phrase inside the run does.
+fn plan_sounding(notes: &[SungNote], o: &SongOptions, then: Option<f64>) -> Plan {
     let beat = 60.0 / o.bpm;
     let mut gestures: Vec<Gesture> = Vec::new();
     let mut segments: Vec<PlannedSegment> = Vec::new();
@@ -241,7 +294,7 @@ pub fn plan_song(notes: &[SungNote], o: &SongOptions) -> Plan {
             on
         };
         let mut onsets: Vec<_> = (i..=j).map(onset_for).collect();
-        let next_onset = (j + 1 < notes.len()).then(|| starts[j + 1] - total(&onset_for(j + 1)));
+        let next_onset = if j + 1 < notes.len() { Some(starts[j + 1] - total(&onset_for(j + 1))) } else { then };
         let mut codas: Vec<Vec<Segment>> = (i..=j)
             .map(|k| if k < j && melisma(&notes[k + 1].syl) { Vec::new() } else { consonants_at(&last_of_chain(notes, k).coda, o.body, 0.8, hz_of(k)) })
             .collect();
@@ -394,7 +447,7 @@ pub fn plan_song(notes: &[SungNote], o: &SongOptions) -> Plan {
                 // (the velum stays down past the tongue's release, so no pressure is left to pop. The
                 // release itself still measures -29 dB re the vowel, 0.2 s after the voice ends.)
                 // Before another phrase the hold is only as long as `fade` and lets go quickly.
-                let alone = j + 1 >= notes.len();
+                let alone = next_onset.is_none();
                 let (held, release, velum) = if alone { (0.1, 0.12, 0.25) } else { (js_min(0.1, fade), 0.05, js_min(0.1, fade)) };
                 gestures.push(Gesture::new(t - 0.03, t + held, 0.02, release, 40.0, hold).label("coda held"));
                 gestures.push(Gesture::new(t - 0.03, t + velum, 0.02, 0.05, 4.0, Targets::default().with(ArticKey::Velum, 0.45)).label("velum"));
