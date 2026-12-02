@@ -119,3 +119,31 @@ fn the_router_reads_latin_script_as_german() {
     assert_eq!(syls.len(), 7, "{text}");
     assert_eq!(lyrics_to_syllables("Hallo Welt").len(), 3);
 }
+#[test]
+fn function_words_take_no_pitch_accent() {
+    // articles, pronouns and prepositions lean on their neighbour; accenting each of them made a
+    // sentence sound like a list
+    for f in ["der", "die", "das", "und", "ist", "im", "auf", "dem", "sie"] {
+        assert!(
+            !word(f, false).iter().any(|s| s.stress == Some(1)),
+            "{f} should carry no stress"
+        );
+    }
+    // content words keep theirs
+    for c in ["Mond", "Bücher", "Tisch", "Kind", "Wald"] {
+        assert!(
+            word(c, false).iter().any(|s| s.stress == Some(1)),
+            "{c} should carry stress"
+        );
+    }
+}
+
+#[test]
+fn a_final_er_stays_one_syllable() {
+    // "der" [deːɐ̯]: the ɐ is an off-glide of the same note, not a syllable of its own
+    let syls = lyrics_to_syllables("der Mond");
+    assert_eq!(syls.len(), 2, "{syls:?}");
+    assert_eq!(syls[0].text, "der");
+    assert_eq!(syls[0].nucleus.ipa, "e");
+    assert_eq!(syls[0].coda.last().map(|s| s.ipa.as_str()), Some("ɐ"));
+}

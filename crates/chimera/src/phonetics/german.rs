@@ -159,6 +159,11 @@ fn stressed_vowel(w: &[char], vowels: &[usize]) -> Option<usize> {
         return None;
     }
     let word: String = w.iter().collect();
+    // function words carry no pitch accent: stressing each of them ("und DAS KIND liest SIE") made a
+    // sentence sound like a word list
+    if is_function_word(&word) {
+        return None;
+    }
     let n = vowels.len();
     // unstressed prefixes: the stress goes to the first syllable after them
     for p in ["ver", "ent", "emp", "zer", "ge", "be", "er"] {
@@ -373,25 +378,42 @@ fn letters_to_phones(w: &[char], stressed: Option<usize>) -> Vec<Phone> {
 /// doesn't tell. Written in IPA, `ː` marking a long vowel and `ˈ` the stress.
 #[rustfmt::skip]
 const WORDS: &[(&str, &str)] = &[
-    ("der", "deːʁ"), ("die", "diː"), ("das", "das"), ("den", "deːn"), ("dem", "deːm"), ("des", "dɛs"),
+    ("der", "deːɐ̯"), ("die", "diː"), ("das", "das"), ("den", "deːn"), ("dem", "deːm"), ("des", "dɛs"),
     ("ein", "aɪn"), ("und", "ʊnt"), ("oder", "ˈoːdɐ"), ("aber", "ˈaːbɐ"), ("als", "als"), ("auch", "aʊx"),
     ("auf", "aʊf"), ("aus", "aʊs"), ("bei", "baɪ"), ("mit", "mɪt"), ("nach", "naːx"), ("noch", "nɔx"),
-    ("nur", "nuːʁ"), ("schon", "ʃoːn"), ("sehr", "zeːʁ"), ("mehr", "meːʁ"), ("so", "zoː"), ("wie", "viː"),
-    ("was", "vas"), ("wer", "veːʁ"), ("wo", "voː"), ("wann", "van"), ("warum", "vaˈʁʊm"), ("von", "fɔn"),
-    ("vom", "fɔm"), ("zum", "tsʊm"), ("zur", "tsuːʁ"), ("im", "ɪm"), ("in", "ɪn"), ("an", "an"), ("am", "am"),
-    ("um", "ʊm"), ("es", "ɛs"), ("ich", "ɪç"), ("du", "duː"), ("er", "eːʁ"), ("sie", "ziː"), ("wir", "viːʁ"),
-    ("ihr", "iːʁ"), ("nicht", "nɪçt"), ("nichts", "nɪçts"), ("doch", "dɔx"), ("ja", "jaː"), ("nein", "naɪn"),
-    ("ist", "ɪst"), ("sind", "zɪnt"), ("war", "vaːʁ"), ("hat", "hat"), ("bin", "bɪn"), ("bist", "bɪst"),
+    ("nur", "nuːɐ̯"), ("schon", "ʃoːn"), ("sehr", "zeːɐ̯"), ("mehr", "meːɐ̯"), ("so", "zoː"), ("wie", "viː"),
+    ("was", "vas"), ("wer", "veːɐ̯"), ("wo", "voː"), ("wann", "van"), ("warum", "vaˈʁʊm"), ("von", "fɔn"),
+    ("vom", "fɔm"), ("zum", "tsʊm"), ("zur", "tsuːɐ̯"), ("im", "ɪm"), ("in", "ɪn"), ("an", "an"), ("am", "am"),
+    ("um", "ʊm"), ("es", "ɛs"), ("ich", "ɪç"), ("du", "duː"), ("er", "eːɐ̯"), ("sie", "ziː"), ("wir", "viːɐ̯"),
+    ("ihr", "iːɐ̯"), ("nicht", "nɪçt"), ("nichts", "nɪçts"), ("doch", "dɔx"), ("ja", "jaː"), ("nein", "naɪn"),
+    ("ist", "ɪst"), ("sind", "zɪnt"), ("war", "vaːɐ̯"), ("hat", "hat"), ("bin", "bɪn"), ("bist", "bɪst"),
     ("mich", "mɪç"), ("dich", "dɪç"), ("sich", "zɪç"), ("uns", "ʊns"), ("euch", "ɔɪç"), ("bis", "bɪs"),
     ("ab", "ap"), ("ob", "ɔp"), ("weg", "veːk"), ("man", "man"), ("bus", "bʊs"), ("typ", "tyːp"), ("zwei", "tsvaɪ"),
-    ("drei", "dʁaɪ"), ("vier", "fiːʁ"), ("fünf", "fynf"), ("sechs", "zɛks"), ("sieben", "ˈziːbn̩"),
-    ("acht", "axt"), ("neun", "nɔɪn"), ("zehn", "tseːn"), ("sehr", "zeːʁ"),
+    ("drei", "dʁaɪ"), ("vier", "fiːɐ̯"), ("fünf", "fynf"), ("sechs", "zɛks"), ("sieben", "ˈziːbn̩"),
+    ("acht", "axt"), ("neun", "nɔɪn"), ("zehn", "tseːn"), ("sehr", "zeːɐ̯"),
     // Partizipien: die Vorsilbenregel greift erst ab drei Vokalen, und "ge" allein ist zu unsicher
     ("gemacht", "gəˈmaxt"), ("gesagt", "gəˈzaːkt"), ("gesehen", "gəˈzeːən"),
     ("gegeben", "gəˈgeːbən"), ("gefunden", "gəˈfʊndən"), ("genommen", "gəˈnɔmən"),
     ("gegessen", "gəˈgɛsən"), ("gehört", "gəˈhøːɐ̯t"), ("gelesen", "gəˈleːzən"),
     ("geschrieben", "gəˈʃʁiːbən"), ("gelaufen", "gəˈlaʊfən"), ("gewesen", "gəˈveːzən"),
 ];
+
+/// Words that lean on a neighbour and take no pitch accent of their own: articles, pronouns,
+/// prepositions, conjunctions and the copula. Stress on them is what makes synthetic German
+/// machine-gunned.
+const FUNCTION_WORDS: &[&str] = &[
+    "der", "die", "das", "den", "dem", "des", "ein", "eine", "einen", "einem", "einer", "eines",
+    "und", "oder", "aber", "denn", "weil", "dass", "wenn", "ob", "als", "wie", "so",
+    "ich", "du", "er", "sie", "es", "wir", "ihr", "mich", "dich", "uns", "euch", "sich", "man",
+    "ist", "sind", "war", "waren", "bin", "bist", "hat", "haben", "hatte",
+    "in", "im", "an", "am", "auf", "mit", "von", "vom", "zu", "zum", "zur", "bei", "nach", "aus",
+    "für", "über", "unter", "vor", "durch", "gegen", "ohne", "um",
+    "nicht", "kein", "keine", "keinen", "auch", "nur", "noch", "schon", "ja", "nein",
+];
+
+fn is_function_word(word: &str) -> bool {
+    FUNCTION_WORDS.contains(&word)
+}
 
 fn exception(word: &str) -> Option<&'static str> {
     WORDS.iter().find(|(w, _)| *w == word).map(|(_, ipa)| *ipa)
@@ -466,7 +488,10 @@ pub fn word(typed: &str, _phrase_initial: bool) -> Vec<Segment> {
     let word: String = letters.iter().collect();
     if let Some(ipa) = exception(&word) {
         let mut segs = super::ipa::tokenize_ipa(ipa);
-        if !segs.iter().any(|s| s.stress == Some(1))
+        // an exception without a stress mark is a content word: give it one, unless it is a
+        // function word, which takes none
+        if !is_function_word(&word)
+            && !segs.iter().any(|s| s.stress == Some(1))
             && let Some(v) = segs.iter_mut().find(|s| is_nucleus(&s.ipa))
         {
             v.stress = Some(1);
@@ -501,7 +526,14 @@ fn sung_syllables(typed: &str, phrase_initial: bool) -> Vec<Syllable> {
             {
                 v.stress = Some(1);
             }
-            let flags: Vec<bool> = segs.iter().map(|s| is_nucleus(&s.ipa)).collect();
+            let mut flags: Vec<bool> = segs.iter().map(|s| is_nucleus(&s.ipa)).collect();
+            // a non-syllabic ɐ right after a vowel belongs to that vowel ("der" [deːɐ̯], "wir"): one
+            // note, not two — and the schwa of a final -en stays a nucleus of its own
+            for i in 1..flags.len() {
+                if flags[i] && segs[i].ipa == "ɐ" && flags[i - 1] {
+                    flags[i] = false;
+                }
+            }
             (segs, vec![0usize; flags.len()], flags)
         }
         None => parsed_segments(&letters, stressed_vowel(&letters, &vowel_positions(&letters))),
