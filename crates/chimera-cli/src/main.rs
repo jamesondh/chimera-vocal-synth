@@ -128,7 +128,8 @@ fn run(args: Vec<String>) -> Result<(), String> {
                 None | Some("en") => Lang::En,
                 Some("tr") => Lang::Tr,
                 Some("fi") => Lang::Fi,
-                Some(l) => return Err(format!("no front end for {l}: en, tr or fi")),
+                Some("de") => Lang::De,
+                Some(l) => return Err(format!("no front end for {l}: en, tr, fi or de")),
             };
             render::sung_lyrics(text, lang).and_then(|s| serde_json::to_string(&s).map_err(|e| e.to_string())).map(|j| println!("{j}"))
         }
