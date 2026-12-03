@@ -333,9 +333,9 @@ struct Seg<'a> {
     glide: Option<f64>,
 }
 
-/// Tense ("fortis") phonation, Korean's ㄲ ㄸ ㅃ ㅉ ㅆ: the larynx raised (cm) and the epilarynx
-/// narrowed (0..1, where 0.45 begins to narrow it) from the consonant's start until this long (s)
-/// after the voice is back, and the folds closing at the release over this ramp (s), not 20-30 ms.
+/// Tense ("fortis") phonation, Korean's ㄲ ㄸ ㅃ ㅉ ㅆ: the larynx raised (cm), the epilarynx
+/// narrowed (0..1, where 0.45 begins to narrow it) and the folds fully pressed (`press` 1) from the
+/// consonant's start until this long (s) after the voice is back, and the folds closing at the release over this ramp (s), not 20-30 ms.
 /// The raised, constricted larynx and abrupt voice onset of tense stops: Kagaya (1974), Kim (1965),
 /// Cho, Jun & Ladefoged (2002).
 const TENSE_LARYNX: f64 = 0.35;
@@ -692,13 +692,15 @@ pub fn plan_timed<'a>(input: impl Iterator<Item = TimedSegment<'a>>, o: &PlanOpt
             // (hill-climb log, experiment 29). So the same folds, parted only for the release.
             gestures.push(affricate_folds(t0 + dur * AFFRICATE_CLOSURE, t1).label("voiced affricate"));
         }
-        // tense phonation: the larynx rises and the tube above the folds narrows from the closure
-        // into the start of the vowel, so the voice comes back stiff and pressed (Korean ㄲ ㄸ ㅃ ㅉ ㅆ)
+        // tense phonation: the larynx rises, the tube above the folds narrows and the folds press
+        // (a shorter open phase, a sharper closure) from the closure into the start of the vowel,
+        // so the voice comes back stiff and pressed (Korean ㄲ ㄸ ㅃ ㅉ ㅆ)
         if tense {
             let until = js_min(voiced_again + TENSE_INTO_VOWEL, times.get(i + 1).map_or(f64::MAX, |n| n.t1));
             let mut tg = Targets::default();
             tg.set(ControlKey::Artic(ArticKey::Larynx), TENSE_LARYNX);
             tg.set(ControlKey::Artic(ArticKey::Epilarynx), TENSE_EPILARYNX);
+            tg.set(ControlKey::PRESS, 1.0);
             gestures.push(Gesture::new(t0, until, 0.04, 0.05, 4.0, tg).label("tense"));
         }
         // a breathy-voiced release (Hindi bʱ): the folds part as the closure lets go and stay

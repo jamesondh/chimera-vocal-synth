@@ -245,6 +245,9 @@ pub struct HumanVoice {
     blend: [Blended; N_CONTROL],
     base_abduction: f64,
     base_closure: f64,
+    /// whether the last control step pressed the folds (a `press` gesture), so the step after one
+    /// puts the performer's fold shape back
+    pressing: bool,
     score_f0: Option<f64>,
     lim_env: f64,
     lim_hold: i64,
@@ -255,6 +258,22 @@ pub struct HumanVoice {
     /// pitch bend (ratio), on top of whatever sets the pitch
     pub bend: f64,
 }
+
+/// The folds' open quotient at a tension (see `apply_source`).
+fn fold_open_quotient(tension: f64, open_phase: f64) -> f64 {
+    0.78 - 0.36 * tension + open_phase
+}
+
+/// The folds' closure sharpness and pulse skew at a tension and brightness (see `apply_source`).
+fn fold_closing(tension: f64, brightness: f64) -> (f64, f64) {
+    let bright = brightness - DEFAULT_SOURCE.brightness;
+    let by_tension = 0.4 * tension + 1.375 * js_max(0.0, tension - 0.6);
+    (clamp(by_tension + 0.8 * bright, 0.0, 1.0), 0.56 + 0.16 * tension + 0.2 * bright)
+}
+
+/// How much tension a full `press` gesture adds to the performer's (Korean tense consonants:
+/// 0.55 → 0.95, an open quotient 0.14 shorter and a closure nearly as abrupt as the model allows)
+const PRESS_TENSION: f64 = 0.4;
 
 /// How many times the airway is oversampled at this output rate: the smallest factor that puts
 /// the simulation above 60 kHz (2× at 44.1 and 48 kHz, 1× at 88.2 and 96 kHz). The tubes keep a
@@ -312,6 +331,7 @@ impl HumanVoice {
             blend: [Blended::default(); N_CONTROL],
             base_abduction: 0.0,
             base_closure: 0.0,
+            pressing: false,
             score_f0: None,
             lim_env: 0.0,
             lim_hold: 0,
@@ -393,7 +413,7 @@ impl HumanVoice {
         // the arytenoids through the closed phase (Södersten & Lindestad 1990). It leaks a little
         // air and damps the tract, which lifts H1 and the band below 500 Hz.
         g.chink = (0.008 + 0.03 * s.breathiness) * k2;
-        g.open_quotient = 0.78 - 0.36 * s.tension + body.open_phase;
+        g.open_quotient = fold_open_quotient(s.tension, body.open_phase);
         // Zhang 2016 (JASA 139, 1493, table II): closed quotient −0.0247 per degree of resting angle, in a 3D
         // model whose 0-4° open 0-10.1 mm². It's secondary there to the folds' thickness (hill-climb log, experiment 32)
         g.open_with_abduction = 0.98;
@@ -403,10 +423,7 @@ impl HumanVoice {
         // back, up to 0.95 at full tension, so a pressed voice still has its edge. Brightness moves
         // the closure from there, and shortens or lengthens the closing phase: 0 closes as softly as
         // the model allows, 1 about as abruptly as a pressed voice.
-        let bright = s.brightness - DEFAULT_SOURCE.brightness;
-        let by_tension = 0.4 * s.tension + 1.375 * js_max(0.0, s.tension - 0.6);
-        g.closure_sharpness = clamp(by_tension + 0.8 * bright, 0.0, 1.0);
-        g.skew = 0.56 + 0.16 * s.tension + 0.2 * bright;
+        (g.closure_sharpness, g.skew) = fold_closing(s.tension, s.brightness);
         g.fry = s.fry;
         // Jitter of a healthy, trained voice at the default roughness (0.1): about 0.45 %, well
         // under the clinical threshold (MDVP: 1.04 %).
@@ -528,6 +545,14 @@ impl HumanVoice {
             gp.abduction = self.base_abduction + ab.value * ab_act * k2;
             let cl = b[ControlKey::CLOSURE.index()];
             gp.closure = js_max(self.base_closure, if cl.weight > 0.0 { cl.value * js_min(1.0, cl.weight / 2.0) } else { 0.0 });
+            let pr = b[ControlKey::PRESS.index()];
+            let press = if pr.weight > 0.0 { clamp(pr.value, 0.0, 1.0) * js_min(1.0, pr.weight / 2.0) } else { 0.0 };
+            if press > 0.0 || self.pressing {
+                let tension = js_min(1.0, self.source.tension + PRESS_TENSION * press);
+                gp.open_quotient = fold_open_quotient(tension, self.airway.body.open_phase);
+                (gp.closure_sharpness, gp.skew) = fold_closing(tension, self.source.brightness);
+                self.pressing = press > 0.0;
+            }
             let br = b[ControlKey::BREATH.index()];
             if br.weight > 0.0 {
                 breath_act = js_min(1.0, br.weight);
@@ -549,6 +574,12 @@ impl HumanVoice {
             self.artic.step(dt, None, 1.0);
             self.glottis.params.abduction = self.base_abduction;
             self.glottis.params.closure = self.base_closure;
+            if self.pressing {
+                let gp = &mut self.glottis.params;
+                gp.open_quotient = fold_open_quotient(self.source.tension, self.airway.body.open_phase);
+                (gp.closure_sharpness, gp.skew) = fold_closing(self.source.tension, self.source.brightness);
+                self.pressing = false;
+            }
             self.score_f0 = None;
         }
         self.clock += dt;
