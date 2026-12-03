@@ -301,6 +301,7 @@ pub struct TimedSegment<'a> {
     pub nasalized: Option<bool>,
     pub palatalized: Option<bool>,
     pub breathy: Option<bool>,
+    pub tense: Option<bool>,
     pub glide: Option<f64>,
 }
 
@@ -327,9 +328,22 @@ struct Seg<'a> {
     nasalized: Option<bool>,
     palatalized: Option<bool>,
     breathy: Option<bool>,
+    tense: Option<bool>,
     /// a glide off the vowel before it, reached over this long (s): see `Segment::glide`
     glide: Option<f64>,
 }
+
+/// Tense ("fortis") phonation, Korean's ㄲ ㄸ ㅃ ㅉ ㅆ: the larynx raised (cm) and the epilarynx
+/// narrowed (0..1, where 0.45 begins to narrow it) from the consonant's start until this long (s)
+/// after the voice is back, and the folds closing at the release over this ramp (s), not 20-30 ms.
+/// The raised, constricted larynx and abrupt voice onset of tense stops: Kagaya (1974), Kim (1965),
+/// Cho, Jun & Ladefoged (2002).
+const TENSE_LARYNX: f64 = 0.35;
+const TENSE_EPILARYNX: f64 = 0.6;
+const TENSE_INTO_VOWEL: f64 = 0.06;
+const TENSE_RAMP_OUT: f64 = 0.01;
+/// how long a fricative marked aspirated (Korean's lax ㅅ) keeps the folds apart past its release (s)
+const LAX_FRICATIVE_VOT: f64 = 0.03;
 
 /// glottal abduction of breathy voice: /ɦ/'s, a gap the folds still vibrate across
 const BREATHY_ABDUCTION: f64 = 0.1;
@@ -429,6 +443,7 @@ pub fn plan_utterance(input: &[Segment], o: &PlanOptions) -> Plan {
             nasalized: s.nasalized,
             palatalized: s.palatalized,
             breathy: s.breathy,
+            tense: s.tense,
             glide: s.glide,
         }
     });
@@ -459,10 +474,10 @@ pub fn plan_timed<'a>(input: impl Iterator<Item = TimedSegment<'a>>, o: &PlanOpt
             };
             for (i, p) in parts.iter().enumerate() {
                 let dur = base * shares.get(i).copied().unwrap_or(1.0);
-                segs.push(Seg { ipa: p, dur, stress: s.stress, f0: s.f0, def: None, vowel: None, glide_from: i > 0, aspirated: None, vot: None, short_ramp: None, nasalized: s.nasalized, palatalized: None, breathy: s.breathy, glide: None });
+                segs.push(Seg { ipa: p, dur, stress: s.stress, f0: s.f0, def: None, vowel: None, glide_from: i > 0, aspirated: None, vot: None, short_ramp: None, nasalized: s.nasalized, palatalized: None, breathy: s.breathy, tense: None, glide: None });
             }
         } else {
-            segs.push(Seg { ipa: s.ipa, dur: s.dur, stress: s.stress, f0: s.f0, def: None, vowel: None, glide_from: false, aspirated: s.aspirated, vot: s.vot, short_ramp: s.short_ramp, nasalized: s.nasalized, palatalized: s.palatalized, breathy: s.breathy, glide: s.glide });
+            segs.push(Seg { ipa: s.ipa, dur: s.dur, stress: s.stress, f0: s.f0, def: None, vowel: None, glide_from: false, aspirated: s.aspirated, vot: s.vot, short_ramp: s.short_ramp, nasalized: s.nasalized, palatalized: s.palatalized, breathy: s.breathy, tense: s.tense, glide: s.glide });
         }
     }
     for s in segs.iter_mut() {
@@ -599,6 +614,7 @@ pub fn plan_timed<'a>(input: impl Iterator<Item = TimedSegment<'a>>, o: &PlanOpt
         }
         // phonation
         let k2 = 1.0; // abduction is body-scaled in the voice
+        let tense = s.tense == Some(true) && def.voicing == Voicing::Voiceless && matches!(def.manner, Manner::Stop | Manner::Affricate | Manner::Fricative);
         let mut voiced_again = t1; // when the folds are back, after an aspirated release
         if def.glottal == Some(Glottal::Open) {
             // the folds close 10 ms before the span's end: with the lungs' port fixed, /h/ is 4-5 dB louder and MFA
@@ -638,13 +654,27 @@ pub fn plan_timed<'a>(input: impl Iterator<Item = TimedSegment<'a>>, o: &PlanOpt
                 let (open_frac, ramp_out) = match (aspirated, s.short_ramp == Some(true), s.vot) {
                     (true, true, Some(v)) if v < ramp_vot => (0.10, js_max(0.010, 0.045 * (v / ramp_vot))),
                     (true, _, _) => (0.25, 0.045),
+                    // tense: the stiff folds snap shut at the release
+                    (false, _, _) if tense => (0.25, TENSE_RAMP_OUT),
                     (false, _, _) => (0.25, 0.02),
                 };
                 let g = Gesture::new(t0 + open_frac * dur, t1 + past, 0.035, ramp_out, 6.0, one(ControlKey::ABDUCTION, if aspirated { 0.36 } else { 0.22 })).label("aspiration");
                 voiced_again = g.end();
                 gestures.push(g);
             } else {
-                gestures.push(Gesture::new(t0 - 0.015, t1 + 0.005, 0.03, 0.03, 6.0, one(ControlKey::ABDUCTION, 0.3)).label("voiceless"));
+                // a fricative a front end marks aspirated (Korean's lax ㅅ) keeps the folds apart past
+                // its release for `vot`, an [h]-like breath into the vowel; a tense one (ㅆ) brings
+                // them together sharply as the constriction opens
+                let (past, ramp_out) = match (s.aspirated == Some(true) && next_vowel, tense) {
+                    (_, true) => (0.0, TENSE_RAMP_OUT),
+                    (true, false) => (s.vot.unwrap_or(LAX_FRICATIVE_VOT) / rate, 0.03),
+                    (false, false) => (0.005, 0.03),
+                };
+                let g = Gesture::new(t0 - 0.015, t1 + past, 0.03, ramp_out, 6.0, one(ControlKey::ABDUCTION, 0.3)).label("voiceless");
+                if tense || s.aspirated == Some(true) {
+                    voiced_again = g.end();
+                }
+                gestures.push(g);
             }
         } else if def.ipa == "ð" && def.manner == Manner::Stop {
             // apart behind the closure, so it is silent and the voice follows the release by 15-20 ms
@@ -661,6 +691,15 @@ pub fn plan_timed<'a>(input: impl Iterator<Item = TimedSegment<'a>>, o: &PlanOpt
             // the closure and fades there, and the frication is as loud and as voiceless as /tʃ/'s
             // (hill-climb log, experiment 29). So the same folds, parted only for the release.
             gestures.push(affricate_folds(t0 + dur * AFFRICATE_CLOSURE, t1).label("voiced affricate"));
+        }
+        // tense phonation: the larynx rises and the tube above the folds narrows from the closure
+        // into the start of the vowel, so the voice comes back stiff and pressed (Korean ㄲ ㄸ ㅃ ㅉ ㅆ)
+        if tense {
+            let until = js_min(voiced_again + TENSE_INTO_VOWEL, times.get(i + 1).map_or(f64::MAX, |n| n.t1));
+            let mut tg = Targets::default();
+            tg.set(ControlKey::Artic(ArticKey::Larynx), TENSE_LARYNX);
+            tg.set(ControlKey::Artic(ArticKey::Epilarynx), TENSE_EPILARYNX);
+            gestures.push(Gesture::new(t0, until, 0.04, 0.05, 4.0, tg).label("tense"));
         }
         // a breathy-voiced release (Hindi bʱ): the folds part as the closure lets go and stay
         // apart into the start of the vowel
