@@ -1,6 +1,6 @@
 //! Sung release: a sung phrase that ends on a vowel or sonorant is let go by the folds (they part
-//! slowly, from before the end, with the breath still on); a short final note, speech, an
-//! open-ended note and a phrase ending in an obstruent end as they did before.
+//! slowly, from before the end, with the breath still on), a short final note with a shorter lead;
+//! speech, an open-ended note and a phrase ending in an obstruent end as they did before.
 use chimera::anatomy::human::BODY_MALE;
 use chimera::control::score::{ControlKey, Gesture};
 use chimera::phonetics::planner::{EXHALE_LABEL, PlanOptions, plan_utterance};
@@ -158,13 +158,25 @@ fn last_note_length(p: &Plan) -> f64 {
     last_sound_end(p) - p.segments[v].t0
 }
 
+/// the gradual release with its lead bounded by the last note: the opening starts two thirds of
+/// the note before the end where that is under 90 ms, and the folds are apart 60 ms after the end
+fn let_go_with_bounded_lead(p: &Plan) {
+    let (g, breath) = ending(p);
+    let end = last_sound_end(p);
+    let lead = (last_note_length(p) * 2.0 / 3.0).min(0.09);
+    assert_eq!(g.strength, 2.0, "the slow parting");
+    assert!((g.t0 - (end + 0.06)).abs() < 1e-9, "the folds are apart 60 ms after the end");
+    assert!((parting_starts(p) + lead).abs() < 1e-9, "the opening starts {lead:.3} s before the end: {:+.3}", parting_starts(p));
+    assert!(breath > end, "the breath outlasts the last sound");
+}
+
 #[test]
-fn a_short_final_note_keeps_its_level() {
-    // at 200 bpm a quarter of a beat is 75 ms: the 90 ms lead started before the note had sounded
-    // and the whole note came out about 7 dB quiet and breathy. It ends as it did before.
+fn a_short_final_note_is_let_go_and_keeps_its_level() {
+    // at 200 bpm a quarter of a beat is 75 ms: the full 90 ms lead started before the note had
+    // sounded and the whole note came out about 7 dB quiet and breathy. Its lead is 50 ms.
     let short = sing(200.0, 0.25, syl("l", "a", &[]));
-    ends_as_before(&short, 0.045);
-    assert!(parting_starts(&short) > 0.0, "nothing parts the folds inside the short note: {:+.3} s", parting_starts(&short));
+    let_go_with_bounded_lead(&short);
+    assert!(parting_starts(&short) > -last_note_length(&short), "the opening starts inside the note");
     // in sound: the short last note is within a few dB of the note before it (the lost 7 dB put it 11.6 dB under)
     let (x, n) = (render(&short), &short.segments);
     let vowels: Vec<_> = n.iter().filter(|s| s.kind == "vowel").collect();
@@ -172,22 +184,54 @@ fn a_short_final_note_keeps_its_level() {
     let drop = level(&x, before.t0, before.t1) - level(&x, last.t0, last.t1);
     println!("75 ms final note: {drop:.1} dB under the note before it");
     assert!(drop < 8.0, "the short final note is {drop:.1} dB under the note before it");
-    // 125 ms at 120 bpm is still too short
-    ends_as_before(&sing(120.0, 0.25, syl("l", "a", &[])), 0.045);
 }
 
 #[test]
-fn the_folds_let_go_only_where_the_last_note_has_room() {
-    // sweeping the last note's length: the gradual release from 180 ms of note (twice the 90 ms the
-    // opening leads by), the old ending under it, and nothing else decides
-    let (mut gradual, mut quick) = (0, 0);
-    for step in 0..40 {
-        let p = sing(120.0, 0.2 + 0.02 * step as f64, syl("l", "a", &[]));
-        let (room, is_gradual) = (last_note_length(&p), ending(&p).0.ramp_in == 0.15);
-        assert_eq!(is_gradual, room >= 0.18 - 1e-9, "a last note of {:.0} ms", room * 1000.0);
-        if is_gradual { gradual += 1 } else { quick += 1 }
+fn a_final_sonorant_consonant_fades_and_does_not_open_into_a_vowel() {
+    // "a-men": the [n] was released at its end with the voice still sounding, and the mouth
+    // opened into a short vowel ("a-men-uh"); on a sixteenth at 100 bpm that burst was 8 dB
+    // louder than the [n] itself. The mouth now keeps the consonant's shape, and a nasal its
+    // open port, until the folds are apart. The same for every sonorant consonant, at any length.
+    for (coda, beats) in [("n", 0.25), ("n", 1.0), ("m", 0.5), ("ŋ", 0.5), ("l", 0.5), ("ɹ", 0.5)] {
+        let notes = [SungNote { midi: 64.0, beats: 1.0, syl: Syllable { onset: vec![], ..syl("l", "ɑ", &[]) } }, SungNote { midi: 67.0, beats, syl: Syllable { phrase_end: true, ..syl("m", "ɛ", &[coda]) } }];
+        let p = plan_song(&notes, &SongOptions { body: "male".into(), bpm: 100.0, t0: 0.3, vibrato: 0.0, ..Default::default() });
+        let_go_with_bounded_lead(&p);
+        let n = p.segments.last().unwrap();
+        // in the plan: the consonant's own gesture outlasts it (by 60 ms less the lead its
+        // release has at that place), and a nasal's port by 60 ms
+        let held = labelled(&p, coda).iter().map(|g| g.t1).fold(f64::MIN, f64::max);
+        assert!(held > n.t1 + 0.03, "[{coda}] is held while the folds part: {held} against {}", n.t1);
+        if ["n", "m", "ŋ"].contains(&coda) {
+            let velum = labelled(&p, "velum").iter().map(|g| g.t1).fold(f64::MIN, f64::max);
+            assert!((velum - (n.t1 + 0.06)).abs() < 1e-9, "the port stays open until the folds are apart: {velum} against {}", n.t1);
+        }
+        // in sound: from the end of the consonant the level only falls. Each 10 ms step after it
+        // is under the consonant's own level, and 40 ms after it the sound is 12 dB down
+        let x = render(&p);
+        let body = level(&x, n.t0, n.t1 - 0.01);
+        for k in 0..6 {
+            let after = level(&x, n.t1 + 0.01 * k as f64, n.t1 + 0.01 * (k + 1) as f64);
+            println!("[{coda}] {beats} beats: {} ms after it {:+.1} dB against it", 10 * k, after - body);
+            assert!(after < body + 1.0, "{} ms after [{coda}] the sound is {:+.1} dB against it", 10 * k, after - body);
+        }
+        assert!(level(&x, n.t1 + 0.04, n.t1 + 0.07) < body - 12.0, "the sound has not faded 40 ms after [{coda}]");
     }
-    assert!(gradual > 5 && quick > 5, "the sweep crosses the limit: {quick} under, {gradual} over");
+}
+
+#[test]
+fn the_lead_grows_with_the_last_note_without_a_step() {
+    // sweeping the last note's length: the lead is two thirds of the note up to 90 ms (a note of
+    // 135 ms), and there is no length at which the ending changes character
+    let (mut bounded, mut full, mut before) = (0, 0, f64::NAN);
+    for step in 0..40 {
+        let p = sing(120.0, 0.1 + 0.02 * step as f64, syl("l", "a", &[]));
+        let_go_with_bounded_lead(&p);
+        let lead = -parting_starts(&p);
+        assert!(before.is_nan() || (lead >= before - 1e-9 && lead - before < 0.02), "a last note of {:.0} ms: lead {lead:.3} after {before:.3}", last_note_length(&p) * 1000.0);
+        before = lead;
+        if lead < 0.09 - 1e-9 { bounded += 1 } else { full += 1 }
+    }
+    assert!(bounded > 3 && full > 5, "the sweep crosses 135 ms: {bounded} under, {full} over");
 }
 
 #[test]
@@ -195,20 +239,25 @@ fn the_note_before_gives_a_short_last_note_no_room() {
     let note = |midi: f64, beats: f64, s: Syllable| SungNote { midi, beats, syl: s };
     let song = |notes: &[SungNote]| plan_song(notes, &SongOptions { body: "male".into(), bpm: 200.0, t0: 0.5, vibrato: 0.0, ..Default::default() });
     let end = |s: Syllable| Syllable { phrase_end: true, ..s };
+    let short_lead = |p: &Plan| {
+        let (g, _) = ending(p);
+        assert_eq!(g.strength, 2.0, "the slow parting");
+        assert!(g.ramp_in < 0.15 - 1e-9, "the lead is bounded by the short last note: {}", g.ramp_in);
+    };
     // a melisma: one syllable held over three notes, the last of them 75 ms
     let held = Syllable { melisma: Some(true), ..syl("l", "a", &[]) };
     let melisma = song(&[note(57.0, 2.0, syl("l", "a", &[])), note(59.0, 2.0, held.clone()), note(60.0, 0.25, end(held))]);
-    ends_as_before(&melisma, 0.045);
+    short_lead(&melisma);
     // a hiatus: the last syllable has no consonant before its vowel ("di-a")
     let bare = Syllable { onset: vec![], ..syl("l", "a", &[]) };
     let hiatus = song(&[note(57.0, 2.0, syl("d", "i", &[])), note(59.0, 0.25, end(bare))]);
-    ends_as_before(&hiatus, 0.045);
-    // a diphthong is one note: both of its halves count, and a long one is let go gradually
+    short_lead(&hiatus);
+    // a diphthong is one note: both of its halves count, and a long one gets the full lead
     let eye = song(&[note(57.0, 2.0, syl("l", "a", &[])), note(59.0, 2.0, end(syl("m", "aɪ", &[])))]);
     assert_eq!(ending(&eye).0.ramp_in, 0.15);
-    // a sonorant after an obstruent ("prism"): the room is the [m] alone, too short here
+    // a sonorant after an obstruent ("prism"): the room is the [m] alone, short here
     let prism = song(&[note(57.0, 2.0, end(syl("p", "ɪ", &["z", "m"])))]);
-    ends_as_before(&prism, 0.045);
+    short_lead(&prism);
 }
 
 #[test]
