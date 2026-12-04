@@ -44,6 +44,10 @@ fn numbers_are_spelled_out_and_unknown_words_fall_back_to_rules() {
     let p = &g2p().to_phrases("42")[0];
     assert_eq!(p.words, ["forty", "two"]);
     assert!(ipa(&letter_to_sound("zorblat")).chars().count() > 4);
+    // a decimal point is not a sentence break: "2.5" stays one phrase
+    let phrases = g2p().to_phrases("I have 2.5 apples.");
+    assert_eq!(phrases.len(), 1, "{phrases:?}");
+    assert!(phrases[0].words.iter().any(|w| w == "two") && phrases[0].words.iter().any(|w| w == "five"));
 }
 
 #[test]

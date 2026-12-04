@@ -3,8 +3,7 @@
 //! breaks and intonation.
 
 use super::syllables::WordSource;
-use super::{Intonation, Segment};
-use serde::{Deserialize, Serialize};
+use super::{Intonation, Phrase, Segment};
 use std::collections::HashMap;
 
 fn arpa(base: &str) -> Option<&'static str> {
@@ -81,22 +80,6 @@ fn reduce_vowel(ipa: &str) -> Option<&'static str> {
     })
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Phrase {
-    pub segments: Vec<Segment>,
-    pub intonation: Intonation,
-    /// pause after the phrase (s)
-    pub pause: f64,
-    /// the words said, one per word end in `segments`
-    pub words: Vec<String>,
-}
-
-#[derive(Clone, Debug, Default)]
-pub struct EnglishG2P {
-    dict: Option<HashMap<String, String>>,
-}
-
 /// JS `\s` (and what `String.prototype.trim` removes).
 pub(crate) fn js_is_space(c: char) -> bool {
     matches!(c, '\t' | '\n' | '\u{B}' | '\u{C}' | '\r' | ' ' | '\u{A0}' | '\u{1680}' | '\u{2000}'..='\u{200A}' | '\u{2028}' | '\u{2029}' | '\u{202F}' | '\u{205F}' | '\u{3000}' | '\u{FEFF}')
@@ -104,6 +87,11 @@ pub(crate) fn js_is_space(c: char) -> bool {
 
 pub(crate) fn is_phrase_punct(c: char) -> bool {
     matches!(c, '.' | '!' | '?' | ';' | ':' | ',')
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct EnglishG2P {
+    dict: Option<HashMap<String, String>>,
 }
 
 impl EnglishG2P {
@@ -278,6 +266,11 @@ pub(crate) fn split_keeping(s: &str, delim: fn(char) -> bool) -> Vec<String> {
             cur.push(c);
             continue;
         }
+        // a period between two digits is a decimal point, not a sentence break ("2.5")
+        if c == '.' && cur.chars().last().is_some_and(|p| p.is_ascii_digit()) && chars.peek().is_some_and(|n| n.is_ascii_digit()) {
+            cur.push(c);
+            continue;
+        }
         out.push(std::mem::take(&mut cur));
         let mut run = String::from(c);
         while let Some(&n) = chars.peek()
@@ -390,9 +383,15 @@ fn expand_numbers(t: &str) -> String {
             digits.clear();
         }
     };
-    for c in t.chars() {
+    let mut chars = t.chars().peekable();
+    while let Some(c) = chars.next() {
         if c.is_ascii_digit() {
             digits.push(c);
+        } else if c == '.' && !digits.is_empty() && chars.peek().is_some_and(|n| n.is_ascii_digit()) {
+            // a decimal point ("2.5") is not a sentence break: split the two halves as separate
+            // numbers in one phrase, and don't emit the '.'
+            emit(&mut digits, &mut out);
+            out.push(' ');
         } else {
             emit(&mut digits, &mut out);
             out.push(c);

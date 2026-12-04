@@ -47,6 +47,14 @@ fn table(ipa: &str) -> Option<(f64, f64)> {
         "aɪ" => (250.0, 150.0),
         "aʊ" => (240.0, 100.0),
         "ɔɪ" => (280.0, 150.0),
+        // Spanish falling diphthongs (shorter than their English counterparts)
+        "ai" => (180.0, 80.0),
+        "au" => (180.0, 80.0),
+        "ei" => (180.0, 80.0),
+        "oi" => (180.0, 80.0),
+        "eu" => (180.0, 80.0),
+        "ou" => (180.0, 80.0),
+        "ui" => (180.0, 80.0),
         "ɨ" => (110.0, 40.0),
         // Turkish vowels outside Klatt's table, by their nearest English kin: /y/ high like /i/,
         // /ø/ mid like /e/, /ɯ/ high and short like /ɪ/ (without them they fell back to 80 ms
@@ -55,7 +63,8 @@ fn table(ipa: &str) -> Option<(f64, f64)> {
         "ø" => (190.0, 70.0),
         "ɯ" => (135.0, 40.0),
         // Finnish diphthongs (shared duration before `plan_timed` splits them 55/45 in speech)
-        "ie" | "ʊɔ" | "yœ" | "ɑ̠i" | "ɑ̠u̝" | "oi" | "ou̝" | "æ̞i" | "œi" | "u̝i" | "yi" | "æ̞y" | "œy" | "eu̝" | "iu̝" | "ey" | "iy" => (230.0, 120.0),
+        // Spanish `oi` (180/80 above) takes precedence; Finnish `oi` shares this 230/120 reading.
+        "ie" | "ʊɔ" | "yœ" | "ɑ̠i" | "ɑ̠u̝" | "ou̝" | "æ̞i" | "œi" | "u̝i" | "yi" | "æ̞y" | "œy" | "eu̝" | "iu̝" | "ey" | "iy" => (230.0, 120.0),
         // consonants
         "p" => (85.0, 50.0),
         "t" | "t̪" => (75.0, 50.0),
@@ -110,6 +119,13 @@ pub struct SegInfo {
     /// fallback inherent duration (s) for phonemes outside the table
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dur: Option<f64>,
+    /// the segment's aspiration as its front end decided it (None: the planner's English default)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub aspirated: Option<bool>,
+    /// voice-onset time; `Some(0.0)` marks an explicitly typed unaspirated IPA `˭` (distinct from a
+    /// front end that is merely unaspirated, e.g. Spanish `aspirated == Some(false)` with no `vot`)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vot: Option<f64>,
 }
 
 /// Durations (s) for one phrase of segments (explicit `dur` values are kept).
@@ -200,9 +216,18 @@ pub(super) fn speech_durations(segs: &[Segment], info: impl Fn(&Segment) -> SegI
                     p *= 0.7;
                 }
                 let mut d = min + (inh - min) * p;
-                // aspiration after a voiceless stop eats into a stressed vowel's onset: give it back
+                // aspiration after a voiceless stop eats into a stressed vowel's onset: give it
+                // back — keyed on whether that stop is aspirated (a Spanish one, unaspirated,
+                // takes nothing from the vowel, so there is nothing to repay)
                 let pv = if i > 0 { Some(inf[i - 1]) } else { None };
-                if stress > 0 && pv.is_some_and(|pv| pv.manner == Some(Manner::Stop) && pv.voiced != Some(true)) {
+                // +20 ms repay after a voiceless stop. A Spanish-unaspirated stop (`aspirated ==
+                // Some(false)`, no `vot`) takes nothing and repays nothing; an explicit IPA `˭`
+                // (`aspirated == Some(false)`, `vot == Some(0.0)`) keeps main's +20 ms.
+                if stress > 0
+                    && pv.is_some_and(|pv| pv.manner == Some(Manner::Stop)
+                        && pv.voiced != Some(true)
+                        && (pv.aspirated != Some(false) || pv.vot == Some(0.0)))
+                {
                     d += 20.0;
                 }
                 // Leave a short English nucleus room to voice between the preceding release
