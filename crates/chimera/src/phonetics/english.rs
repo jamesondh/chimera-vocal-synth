@@ -131,7 +131,7 @@ impl EnglishG2P {
     /// Text → phrases of segments.
     pub fn to_phrases(&self, text: &str) -> Vec<Phrase> {
         let mut phrases: Vec<Phrase> = Vec::new();
-        let normalized = expand_numbers(&text.replace('’', "'"));
+        let normalized = expand_numbers(&text.replace(['‘', '’'], "'"));
         // split on phrase punctuation, keeping the delimiter
         let parts = split_keeping(&normalized, is_phrase_punct);
         let mut words: Vec<String> = Vec::new();
@@ -178,7 +178,7 @@ impl EnglishG2P {
 
     /// One word → segments with lexical stress. `reduce`: weak forms of function words (speech).
     pub fn word(&self, w: &str, reduce: bool) -> Vec<Segment> {
-        let lower = w.to_lowercase();
+        let lower = if w.contains(['‘', '’']) { w.replace(['‘', '’'], "'").to_lowercase() } else { w.to_lowercase() };
         let clean = lower.trim_matches('\'');
         let entry = homograph(clean).or_else(|| self.dict.as_ref().and_then(|d| d.get(clean)).map(String::as_str));
         if let Some(entry) = entry.filter(|e| !e.is_empty()) {
@@ -199,9 +199,12 @@ impl EnglishG2P {
             return segs;
         }
         // hyphenated compounds (before possessive recovery so exact dictionary parts like
-        // `grandmother's` win over whole-compound stem stripping)
+        // `grandmother's` win over whole-compound stem stripping). Keep leading `'` so a quoted
+        // first part (`'womens'-sub`) stays quoted, and strip the token's final `'` only when it
+        // closes an outer quote opened at the token's start (`'sub-womens'`,
+        // `'rock-'n'-roll-womens'`), leaving `'sub'-womens'` and `'round-the-womens'-wear` alone.
         if clean.contains('-') {
-            let split_src = if !lower.starts_with('\'') && lower.ends_with("s'") { lower.as_str() } else { clean };
+            let split_src = if has_outer_closing_quote(&lower) { lower.trim_end_matches('\'') } else { lower.as_str() };
             let mut segments = Vec::new();
             for part in split_src.split('-') {
                 let mut component = self.word(part, reduce);
@@ -242,6 +245,34 @@ impl EnglishG2P {
 
 fn is_sibilant(ipa: &str) -> bool {
     matches!(ipa, "s" | "z" | "ʃ" | "ʒ" | "tʃ" | "dʒ")
+}
+
+/// Whether the final `'` of a hyphenated token closes an outer quote that opened at the start of
+/// the token (`'sub-womens'`, `'don't-womens'`, `'rock-'n'-roll-womens'`), rather than belonging
+/// to the last part itself (`sub-womens'`, `'sub'-womens'`, `''-womens'`, `'sub-a'-womens'`,
+/// `'round-the-womens'-wear`). Shared by `EnglishG2P::word` and `syllables::English::word`.
+pub(crate) fn has_outer_closing_quote(tok: &str) -> bool {
+    if !(tok.starts_with('\'') && tok.ends_with('\'')) {
+        return false;
+    }
+    let mut parts = tok.split('-').filter(|p| !p.is_empty()).peekable();
+    let Some(first) = parts.next() else {
+        return false;
+    };
+    if parts.peek().is_none() || (first.ends_with('\'') && first.len() > 1) {
+        return false;
+    }
+    while let Some(part) = parts.next() {
+        if parts.peek().is_none() {
+            return !part.starts_with('\'');
+        }
+        // A middle part ending with `'` closes the outer quote unless it opened its own paired
+        // quotes (`'n'` in `'rock-'n'-roll-womens'`).
+        if part == "'" || (part.ends_with('\'') && !part.starts_with('\'')) {
+            return false;
+        }
+    }
+    false
 }
 
 fn push_seg(segs: &mut Vec<Segment>, ipa: &str) {

@@ -135,3 +135,115 @@ fn possessive_dictionary_stems_do_not_fall_back_to_rules() {
     // Without a loaded dictionary, rule fallback stays unchanged
     assert_eq!(ipa(&EnglishG2P::new().word("silicon's", false)), "saɪlaɪkɑns");
 }
+
+#[test]
+fn curly_apostrophes_and_quoted_compounds_agree_across_word_speak_and_sing() {
+    use chimera::phonetics::syllables::lyrics_to_syllables;
+
+    let g = g2p();
+    let sing_ipa = |text: &str| -> String {
+        lyrics_to_syllables(text, g)
+            .into_iter()
+            .flat_map(|s| s.onset.into_iter().chain([s.nucleus]).chain(s.coda))
+            .map(|s| s.ipa)
+            .collect()
+    };
+    let speak_ipa = |text: &str| -> String {
+        g.to_phrases(text)
+            .into_iter()
+            .flat_map(|p| p.segments)
+            .map(|s| if s.ipa == "ɫ" { "l".to_string() } else { s.ipa })
+            .collect()
+    };
+
+    // One-word API (`g2pWord` → `EnglishG2P::word`), Speak (`to_phrases`), and Sing all normalise
+    // curly single quotes (`‘` and `’`) identically for English words and quoted compounds.
+    for (curly, ascii) in [
+        ("silicon’s", "silicon's"),
+        ("memory’s", "memory's"),
+        ("womens’", "womens'"),
+        ("don’t", "don't"),
+        ("great-grandmother’s", "great-grandmother's"),
+        ("‘silicon’s’", "'silicon's'"),
+        ("‘womens’", "'womens'"),
+        ("‘sub-womens’", "'sub-womens'"),
+    ] {
+        let want = ipa(&g.word(ascii, false));
+        assert_eq!(ipa(&g.word(curly, false)), want, "word({curly})");
+        assert_eq!(ipa(&g.word(curly, true)), ipa(&g.word(ascii, true)), "word({curly}, reduce)");
+        assert_eq!(speak_ipa(curly), want, "Speak({curly})");
+        assert_eq!(sing_ipa(curly), want, "Sing({curly})");
+    }
+
+    // Non-English front ends and accented Latin words in `read_lyrics` still route identically to
+    // `main` around `‘…’` (no English theft from Pinyin, no Russian `в` drop, no Mandarin leak on
+    // accented Latin suffixes like `‘crème’`).
+    for (quoted, plain) in [
+        ("‘nǐ’", "nǐ"),
+        ("‘‘nǐ’", "nǐ"),
+        ("‘-nǐ’", "nǐ"),
+        ("‘ni3’", "ni3"),
+        ("‘nǐ-hǎo’", "nǐ-hǎo"),
+        ("в ‘доме’", "в доме"),
+        ("в ‘’ доме", "в доме"),
+        ("‘crème’", "crème"),
+        ("‘scène’", "scène"),
+        ("‘schéma’", "schéma"),
+        ("‘café’", "café"),
+        ("‘über’", "über"),
+        ("‘Zürich’", "Zürich"),
+    ] {
+        assert_eq!(sing_ipa(quoted), sing_ipa(plain), "Sing({quoted}) vs Sing({plain})");
+    }
+
+    // Quoted hyphenated compounds share one outer-quote rule (`has_outer_closing_quote`) across
+    // `word`, Speak, and Sing: strip the final quote only when it closes an outer quote opened at
+    // the token's start, leaving elided leads (`'round-the-womens'-wear`), closed first parts
+    // (`'sub'-womens'`, `‘sub’-womens’`, `‘’-womens’`), and inner paired apostrophes
+    // (`'rock-'n'-roll-womens'`) matching `main`.
+    for text in [
+        "'sub-womens'",
+        "‘sub-womens’",
+        "‘sub-womens‘",
+        "'sub-womens‘",
+        "'don't-womens'",
+        "'rock-'n'-roll-womens'",
+        "‘rock-‘n’-roll-womens’",
+        "'rock-'n'-roll'-womens'",
+        "'round-the-womens'-wear",
+        "’round-the-womens’-wear",
+        "‘’-womens’",
+        "''-womens'",
+        "sub-womens'",
+        "'sub'-womens'",
+        "‘sub’-womens’",
+        "'sub-cat'-womens'",
+        "'womens'-sub",
+        "'womens'-'sub'",
+        "'womens'-womens'",
+        "'womens'-",
+        "'great-grandmother's'",
+        "'born-silicon's'",
+        "'bargees'",
+    ] {
+        let want = ipa(&g.word(text, false));
+        assert_eq!(speak_ipa(text), want, "Speak vs word({text})");
+        assert_eq!(sing_ipa(text), want, "Sing vs word({text})");
+    }
+    // Sanity checks on quoted vs possessive outcomes and visible Sing chip spelling.
+    assert_ne!(sing_ipa("'sub-womens'"), sing_ipa("sub-womens'"));
+    assert_eq!(sing_ipa("'sub-womens'"), "sʌbwoʊmɛns");
+    assert_eq!(sing_ipa("‘sub-womens’"), "sʌbwoʊmɛns");
+    assert_eq!(sing_ipa("'rock-'n'-roll-womens'"), "ɹɑkɛnɹoʊlwoʊmɛns");
+    assert_eq!(sing_ipa("'round-the-womens'-wear"), "ɹaʊndðəwɪmənzwɛɹ");
+    assert_eq!(sing_ipa("’round-the-womens’-wear"), "ɹaʊndðəwɪmənzwɛɹ");
+    assert_eq!(sing_ipa("sub-womens'"), "sʌbwɪmənz");
+    assert_eq!(sing_ipa("'sub'-womens'"), "sʌbwɪmənz");
+    assert_eq!(sing_ipa("‘sub’-womens’"), "sʌbwɪmənz");
+    assert_eq!(sing_ipa("‘’-womens’"), "wɪmənz");
+    assert_eq!(sing_ipa("''-womens'"), "wɪmənz");
+    assert_eq!(sing_ipa("'womens'-sub"), "woʊmɛnssʌb");
+    assert_eq!(sing_ipa("'womens'-womens'"), "woʊmɛnswɪmənz");
+    let shown: Vec<String> = lyrics_to_syllables("'sub-womens'", g).into_iter().map(|s| s.text).collect();
+    assert_eq!(shown, ["'sub", "womens'", "~"]);
+}
