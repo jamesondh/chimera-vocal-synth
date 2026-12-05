@@ -60,6 +60,11 @@ bun run test       # wasm build, cargo test --workspace, bun test tests
 The AudioWorklet needs a secure context, so open it on localhost or over HTTPS (for example
 `tailscale serve`). Vercel builds it with `vercel.json`.
 
+In Sing mode, open **Quick Restart** above the lyrics. Choose **Map keyboard** and press a computer
+key, or choose **Map MIDI** and press a controller button, pad or pedal. The assigned control
+silently rewinds to the first syllable. Use **Reset New Button** to assign a different control or
+**Turn off** to pause the assignment. The restart icon rewinds with a click.
+
 ## As a plugin
 
 Early: a CLAP, VST3 and AU instrument for macOS, and CLAP and VST3 for Windows, with the same UI in
