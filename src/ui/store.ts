@@ -447,7 +447,7 @@ export const useStore = create<State>((set, get) => ({
           return true;
         }
         const mapped = sing.restartTrigger;
-        if (!sing.restartEnabled || !mapped || mapped.kind === "keyboard" || !matchesMidiTrigger(mapped, trigger)) return false;
+        if (!sing.restartEnabled || !mapped || mapped.kind === "keyboard" || mapped.kind === "host-midi" || !matchesMidiTrigger(mapped, trigger)) return false;
         sing.setCursor(0);
         return true;
       },

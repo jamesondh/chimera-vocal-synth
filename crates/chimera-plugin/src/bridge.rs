@@ -18,7 +18,7 @@ use nih_plug::params::internals::ParamPtr;
 use nih_plug::prelude::{GuiContext, Params};
 use serde::Deserialize;
 
-use crate::core::{MIN_SAMPLE_RATE, Mode, Shared, UiNote};
+use crate::core::{MIN_SAMPLE_RATE, MidiRestart, Mode, Shared, UiNote};
 use crate::speech::{plan_lines, plan_pad};
 use crate::{ChimeraParams, g2p};
 
@@ -141,6 +141,8 @@ enum Command {
     Note { midi: u8, on: bool, velocity: Option<f64> },
     Lyrics { text: String },
     Cursor { index: usize },
+    RestartShortcut { midi: Option<MidiRestart>, key: Option<String>, enabled: bool },
+    LearnRestart { id: Option<u32> },
     Body { body: BodyMix },
     Mode { mode: Mode },
     Artic { values: ArticPatch, #[serde(rename = "tipFree")] tip_free: Option<bool> },
@@ -199,6 +201,7 @@ impl Bridge {
             "/state" => self.state(),
             "/params" => Reply::json(&self.param_values()),
             "/syllables" => Reply::json(&*self.shared.syllables.lock().unwrap_or_else(|e| e.into_inner())),
+            "/restart-learned" => Reply::json(&*self.shared.learned_restart.lock().unwrap_or_else(|e| e.into_inner())),
             "/speech" => Reply::json(&self.speech_lines()),
             _ if path.starts_with("/speech/") => self.spoken(&path["/speech/".len()..]),
             _ => Self::asset(path),
@@ -371,6 +374,27 @@ impl Bridge {
                 }
                 shared.edit(|p| p.cursor = Some(index));
             }
+            Command::RestartShortcut { midi, key, enabled } => {
+                if midi.is_some_and(|midi| !midi.valid())
+                    || key.as_ref().is_some_and(|key| key.is_empty() || key.len() > 64 || matches!(key.as_str(), "Escape" | "Tab"))
+                    || (midi.is_some() && key.is_some()) {
+                    return;
+                }
+                {
+                    let mut settings = settings();
+                    settings.restart_midi = midi;
+                    settings.restart_key = key;
+                    settings.restart_shortcut_enabled = enabled;
+                }
+                shared.edit(|p| {
+                    p.restart_midi = Some(if enabled { midi } else { None });
+                    p.learn_restart = Some(None);
+                });
+            }
+            Command::LearnRestart { id } => {
+                *shared.learned_restart.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                shared.edit(|p| p.learn_restart = Some(id));
+            }
             Command::Body { body } => {
                 let body = BodyMix::new(body.female, body.child);
                 {
@@ -513,5 +537,6 @@ impl Bridge {
             self.host.end(&id);
         }
         self.shared.clear_ui_keys();
+        self.shared.edit(|p| p.learn_restart = Some(None));
     }
 }

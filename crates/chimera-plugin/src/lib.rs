@@ -162,12 +162,14 @@ impl Default for Chimera {
 fn core_event(ev: &NoteEvent<()>) -> Option<Event> {
     Some(match *ev {
         NoteEvent::NoteOn { note, velocity, channel, .. } => Event::NoteOn { midi: note, velocity: (velocity * 127.0) as f64, channel },
-        NoteEvent::NoteOff { note, .. } => Event::NoteOff { midi: note },
+        NoteEvent::NoteOff { note, channel, .. } => Event::NoteOff { midi: note, channel },
         NoteEvent::Choke { .. } | NoteEvent::MidiCC { cc: 120 | 123, .. } => Event::AllOff,
         NoteEvent::MidiPitchBend { channel, value, .. } => Event::Bend { channel, value },
         NoteEvent::MidiChannelPressure { channel, pressure, .. } => Event::Pressure { channel, value: pressure },
         NoteEvent::PolyPressure { note, pressure, .. } => Event::KeyPressure { midi: note, value: pressure },
         NoteEvent::MidiCC { channel, cc: 74, value, .. } => Event::Slide { channel, value },
+        NoteEvent::MidiCC { channel, cc, value, .. } => Event::ControlChange { channel, number: cc, value },
+        NoteEvent::MidiProgramChange { channel, program, .. } => Event::ProgramChange { channel, number: program },
         _ => return None,
     })
 }

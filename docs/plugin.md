@@ -190,10 +190,38 @@ Known limits: starting mid-song can't know how many notes came before, so the us
 syllable. A loop point inside a block is seen at the next block, so a note in that same block sings
 the old syllable.
 
+### Quick Restart in a DAW
+
+Quick Restart uses the MIDI your DAW sends to CHIMERA. Use any CHIMERA format your DAW supports
+and route the controller to the instrument track.
+
+1. Load CHIMERA as an instrument on a MIDI or software instrument track. Select your controller as
+   the track's input and enable live input for that track.
+2. Stop playback while mapping. In the CHIMERA editor, open **Sing → Quick Restart → Map MIDI** and
+   press the pad, button or pedal you want to use. **Assigned** means CHIMERA received it.
+3. Play normally and press the mapped control to rewind to the first syllable in silence. Use
+   **Reset New Button** to remap or **Turn off** to pause the shortcut. **Map keyboard** learns a
+   computer key for when the plugin editor has focus. The assignment is saved with the project.
+
+- In **Ableton Live**, enable **Track** on your controller's input in Live's MIDI settings.
+  Choose that input under **MIDI From** on the CHIMERA track. Set the track's monitor to **In**, or
+  use **Auto** and arm it. [Live's MIDI settings](https://help.ableton.com/hc/en-us/articles/209774205-Live-s-MIDI-Settings)
+- In **REAPER**, enable the controller in **Preferences → Audio → MIDI Inputs**. On the track with
+  CHIMERA in its FX chain, select the controller under **Input: MIDI**, arm the track and enable
+  **Monitor Input**. [REAPER User Guide](https://dlx.reaper.fm/userguide/html/)
+- In **Logic Pro**, insert the CHIMERA Audio Unit on a **Software Instrument** track and select
+  that track to play it from your controller. [Logic Pro software instrument tracks](https://support.apple.com/guide/logicpro/software-instrument-tracks-lgcpa5b8c023/10.7/mac/11.0)
+
+If the menu stays on **Listening**, check that ordinary notes from your controller reach CHIMERA's
+track. A button assigned to the DAW's transport or control surface may be handled by the host.
+Choose a pad or button that sends a MIDI note or control change to the instrument. Program changes
+can also be mapped if the host and plugin format deliver them to CHIMERA.
+
 ## MIDI
 
 Supported: notes, velocity (breath), pitch bend, channel and poly pressure, CC 74 (slide), and
-all-notes-off / all-sound-off. Other controllers are ignored. Expression follows the note sounding;
+all-notes-off / all-sound-off. Quick Restart can also learn control changes and program changes
+from the host. Expression follows the note sounding;
 after it ends, its channel's expression still moves the release.
 
 - **Pressure** raises the breath, up to 75% above the Breath dial at full pressure, never past the
@@ -223,7 +251,8 @@ breathy, rough, fry, glide, ring, restart lyrics, MPE. IDs are permanent once re
 
 Everything else is one `#[persist]` JSON field, `Settings`: lyrics, body, mode, posture (the
 articulators changed from neutral, and `tip_free`), voiced, the Play-mode pitch, the start syllable,
-and a version number. nih-plug restores it before `initialize`, which rebuilds `Core` from it, clears
+the Quick Restart assignment and its enabled state, and a version number. nih-plug restores it
+before `initialize`, which rebuilds `Core` from it, clears
 `Pending` and bumps the state revision. The cursor, held notes and Play's Breathe hold aren't
 saved.
 

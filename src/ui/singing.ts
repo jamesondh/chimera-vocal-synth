@@ -9,7 +9,7 @@
  */
 import { create } from "zustand";
 import { engine } from "../audio/AudioEngine.ts";
-import { inPlugin, setParam } from "../audio/pluginBridge.ts";
+import { inPlugin, ipc, setParam } from "../audio/pluginBridge.ts";
 import type { MidiTrigger } from "./midi.ts";
 import { g2p, zh } from "./speech.ts";
 import { hasHan, lyricsToSyllables, type Lang, type Syllable } from "../wasm/engine.ts";
@@ -39,7 +39,13 @@ const DEFAULT_LYRICS_OF: Record<Lang, string> = { en: DEFAULT_LYRICS, tr: "Merha
 /** sung when the lyrics are empty */
 const AH: Syllable = { text: "ah", onset: [], nucleus: { ipa: "ɑ", stress: 1 }, coda: [], wordEnd: true, phraseEnd: false };
 
-type RestartTrigger = MidiTrigger | { kind: "keyboard"; code: string };
+export interface HostMidiRestart {
+  kind: "note" | "cc" | "program";
+  channel: number;
+  number: number;
+}
+
+type RestartTrigger = MidiTrigger | { kind: "keyboard"; code: string } | { kind: "host-midi"; midi: HostMidiRestart };
 export type RestartInput = "keyboard" | "midi";
 
 interface SingState {
@@ -53,6 +59,7 @@ interface SingState {
   restartTrigger: RestartTrigger | null;
   restartEnabled: boolean;
   learningRestart: RestartInput | null;
+  hostRestartRequest: number | null;
   /** vibrato depth on held vowels (cents) */
   vibrato: number;
   /** the tune Sing sings the words to (a TUNES id) */
@@ -69,6 +76,8 @@ interface SingState {
   setLang: (lang: Lang) => void;
   setCursor: (i: number) => void;
   setRestartTrigger: (trigger: RestartTrigger | null) => void;
+  setRestartEnabled: (enabled: boolean) => void;
+  setRestartLearning: (input: RestartInput | null) => void;
   setVibrato: (cents: number) => void;
   setTune: (id: string) => void;
   setTempo: (x: number) => void;
@@ -119,6 +128,17 @@ function kept(): Pick<SingState, "lyrics" | "lang" | "restartTrigger" | "restart
 }
 
 const atLoad = kept();
+
+function savePluginRestart(trigger: RestartTrigger | null, enabled: boolean) {
+  if (!inPlugin) return;
+  ipc({
+    type: "restartShortcut",
+    midi: trigger?.kind === "host-midi" ? trigger.midi : null,
+    key: trigger?.kind === "keyboard" ? trigger.code : null,
+    enabled,
+  });
+}
+
 /** the player's words and their language while a demo song's are in the lyrics */
 let ownWords: { lyrics: string; lang: Lang } | null = null;
 
@@ -130,6 +150,7 @@ export const useSing = create<SingState>((set, get) => ({
   restartTrigger: atLoad.restartTrigger,
   restartEnabled: atLoad.restartEnabled,
   learningRestart: null,
+  hostRestartRequest: null,
   vibrato: 35,
   tune: atLoad.tune,
   tempo: atLoad.tempo,
@@ -160,7 +181,21 @@ export const useSing = create<SingState>((set, get) => ({
     if (inPlugin) engine.pluginCursor(index);
     else set({ cursor: index });
   },
-  setRestartTrigger: (trigger) => set({ restartTrigger: trigger, restartEnabled: trigger !== null, learningRestart: null }),
+  setRestartTrigger: (trigger) => {
+    const enabled = trigger !== null;
+    set({ restartTrigger: trigger, restartEnabled: enabled, learningRestart: null, hostRestartRequest: null });
+    savePluginRestart(trigger, enabled);
+  },
+  setRestartEnabled: (enabled) => {
+    set({ restartEnabled: enabled });
+    savePluginRestart(get().restartTrigger, enabled);
+  },
+  setRestartLearning: (input) => {
+    const previous = get().hostRestartRequest;
+    const id = inPlugin && input === "midi" ? (crypto.getRandomValues(new Uint32Array(1))[0] || 1) : null;
+    set({ learningRestart: input, hostRestartRequest: id });
+    if (id !== null || previous !== null) ipc({ type: "learnRestart", id });
+  },
   setVibrato: (cents) => {
     set({ vibrato: cents });
     if (inPlugin) setParam("vibrato", cents);
