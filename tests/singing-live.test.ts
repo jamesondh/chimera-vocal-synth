@@ -42,7 +42,7 @@ const engineStub = new Proxy(
   { get: (t, k) => (k in t ? t[k as string] : () => {}), set: (t, k, v) => ((t[k as string] = v), true) },
 );
 mock.module("../src/audio/AudioEngine.ts", () => ({ engine: engineStub }));
-const { useSing, singNoteOn, singNoteOff, playTune, stopSinging, tickSinging } = await import("../src/ui/singing.ts");
+const { useSing, singNoteOn, singNoteOff, playTune, stopSinging, tickSinging, roll } = await import("../src/ui/singing.ts");
 const gesturesOf = () => voice.score();
 /** breath the score is giving now (strength-weighted activation of breath gestures) */
 const breathNow = () => {
@@ -377,6 +377,110 @@ describe("keys pressed before the audio has started", () => {
     expect(useSing.getState().cursor).toBe(before);
     engineStub.scheduleGestures = sg;
   });
+});
+
+test("MIDI learn consumes the cue silently and preserves the playing keys", async () => {
+  const { useStore } = await import("../src/ui/store.ts");
+  const input = {
+    id: "controller", name: "Controller", state: "connected",
+    onmidimessage: null as ((event: { data: Uint8Array }) => void) | null,
+  };
+  const otherInput = { ...input, id: "second-controller" };
+  const access = {
+    inputs: new Map([[input.id, input], [otherInput.id, otherInput]]),
+    onstatechange: null as (() => void) | null,
+  };
+  const requestMidi = Object.getOwnPropertyDescriptor(navigator, "requestMIDIAccess");
+  Object.defineProperty(navigator, "requestMIDIAccess", {
+    configurable: true,
+    value: async () => access,
+  });
+  const send = (...bytes: number[]) => input.onmidimessage?.({ data: Uint8Array.from(bytes) });
+  const sing = useSing.getState;
+  const store = useStore.getState;
+  try {
+    stopSinging();
+    voice = new WasmVoice(FS);
+    useStore.setState({ mode: "sing", started: true, heldNotes: [] });
+    sing().setLyrics("one two three");
+    store().setMidi(true);
+    await Promise.resolve();
+    expect(store().midi.status).toBe("on");
+
+    // A pad on channel 10 can share a pitch with a key on channel 1.
+    send(0x90, 36, 90);
+    expect(sing().cursor).toBe(1);
+    const before = roll.notes.length;
+    useSing.setState({ learningRestart: "midi" });
+    send(0x99, 36, 100);
+    send(0x89, 36, 0);
+    expect(sing().restartTrigger).toEqual({ inputId: input.id, kind: "note", channel: 9, number: 36 });
+    expect(sing().cursor).toBe(1);
+    otherInput.onmidimessage?.({ data: Uint8Array.of(0x99, 36, 100) });
+    expect(sing().cursor).toBe(1);
+    otherInput.onmidimessage?.({ data: Uint8Array.of(0x89, 36, 0) });
+    send(0x99, 36, 100);
+    send(0x89, 36, 0);
+    expect(sing().cursor).toBe(0);
+    expect(roll.notes.length).toBe(before);
+    expect(roll.notes.at(-1)?.t1).toBeNull();
+    expect(store().heldNotes).toEqual([36]);
+
+    send(0x90, 60, 90);
+    expect(roll.notes.at(-1)?.text).toBe("one");
+    expect(sing().cursor).toBe(1);
+    useSing.setState({ learningRestart: "midi" });
+    send(0xf8); // clock
+    send(0xb0, 20, 0); // switch release
+    expect(sing().learningRestart).toBe("midi");
+    send(0xb0, 20, 127);
+    expect(sing().restartTrigger).toEqual({ inputId: input.id, kind: "cc", channel: 0, number: 20 });
+    send(0xb1, 20, 127);
+    send(0xb0, 20, 0);
+    expect(sing().cursor).toBe(1);
+    send(0xb0, 20, 127);
+    expect(sing().cursor).toBe(0);
+
+    sing().setCursor(2);
+    useSing.setState({ restartEnabled: false });
+    send(0xb0, 20, 127);
+    expect(sing().cursor).toBe(2);
+    useSing.setState({ restartEnabled: true });
+    send(0xb0, 20, 127);
+    expect(sing().cursor).toBe(0);
+
+    for (const [bytes, trigger] of [
+      [[0xc9, 2], { kind: "program", channel: 9, number: 2 }],
+      [[0xfc], { kind: "transport", command: "stop" }],
+    ] as const) {
+      sing().setCursor(2);
+      useSing.setState({ learningRestart: "midi" });
+      send(...bytes);
+      expect(sing().restartTrigger).toEqual({ inputId: input.id, ...trigger });
+      send(...bytes);
+      expect(sing().cursor).toBe(0);
+    }
+
+    useSing.setState({ learningRestart: "midi" });
+    send(0xb0, 64, 32);
+    expect(sing().learningRestart).toBe("midi");
+    send(0xb0, 64, 127);
+    expect(sing().restartTrigger).toEqual({ inputId: input.id, kind: "cc", channel: 0, number: 64 });
+    sing().setCursor(2);
+    access.inputs.delete(otherInput.id);
+    access.onstatechange?.();
+    send(0xb0, 64, 110);
+    send(0xb0, 64, 28);
+    expect(sing().cursor).toBe(2);
+    send(0xb0, 64, 100);
+    expect(sing().cursor).toBe(0);
+  } finally {
+    store().setMidi(false);
+    useSing.setState({ restartTrigger: null, restartEnabled: false });
+    stopSinging();
+    if (requestMidi) Object.defineProperty(navigator, "requestMIDIAccess", requestMidi);
+    else Reflect.deleteProperty(navigator, "requestMIDIAccess");
+  }
 });
 
 describe("settings that belong to one tab stay in it", () => {

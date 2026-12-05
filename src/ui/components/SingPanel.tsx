@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { inPlugin } from "../../audio/pluginBridge.ts";
 import { useStore } from "../store.ts";
-import { useSing, playTune, stopSinging, soundingSyllable, sungNow, TUNES, ensureDictionary } from "../singing.ts";
+import { midiSupported } from "../midi.ts";
+import { useSing, playTune, stopSinging, soundingSyllable, sungNow, TUNES, ensureDictionary, type RestartInput } from "../singing.ts";
 import { engine } from "../../audio/AudioEngine.ts";
 import { canRecord, Clip } from "../../song/record.ts";
 import { mouthWords } from "../mouthWords.ts";
@@ -12,7 +13,8 @@ import { Menu } from "./Controls.tsx";
 import { PianoRoll } from "./PianoRoll.tsx";
 import { SpectrumView } from "./SpectrumView.tsx";
 import { Chip, Screen } from "./Screen.tsx";
-import { LangPick } from "./LangPick.tsx";
+import { LyricsLanguageMenu } from "./LangPick.tsx";
+import { LyricsSearch } from "./LyricsSearch.tsx";
 import { EncoderPages } from "./Encoder.tsx";
 import { noteName } from "./VoiceControls.tsx";
 import type { InfoFn } from "./AnatomyView.tsx";
@@ -40,6 +42,14 @@ export const singInfo: InfoFn = (_m, _f, tele) => {
   return out;
 };
 
+/** Use the textarea's wrapped height on webviews without CSS field-sizing. */
+function fitLyricsEditor(editor: HTMLTextAreaElement) {
+  const scrollTop = editor.scrollTop;
+  editor.style.height = "0px";
+  editor.style.height = `${editor.scrollHeight + editor.offsetHeight - editor.clientHeight}px`;
+  editor.scrollTop = scrollTop;
+}
+
 function Lyrics() {
   const lyrics = useSing((s) => s.lyrics);
   const lang = useSing((s) => s.lang);
@@ -49,24 +59,62 @@ function Lyrics() {
   const sungAt = useSing((s) => s.at);
   const setLyrics = useSing((s) => s.setLyrics);
   const setCursor = useSing((s) => s.setCursor);
+  const editor = useRef<HTMLTextAreaElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+  const current = useRef<HTMLButtonElement>(null);
   const at = demo ? sungAt : -1;
   const done = demo ? sungAt : cursor;
+
+  useLayoutEffect(() => {
+    const field = editor.current;
+    if (field && !CSS.supports("field-sizing", "content")) fitLyricsEditor(field);
+  }, [lyrics]);
+  useEffect(() => {
+    const field = editor.current;
+    if (!field || CSS.supports("field-sizing", "content")) return;
+    let width = field.offsetWidth;
+    const observer = new ResizeObserver(() => {
+      if (field.offsetWidth === width) return;
+      width = field.offsetWidth;
+      fitLyricsEditor(field);
+    });
+    const fontLoaded = () => fitLyricsEditor(field);
+    observer.observe(field);
+    document.fonts.addEventListener("loadingdone", fontLoaded);
+    return () => {
+      observer.disconnect();
+      document.fonts.removeEventListener("loadingdone", fontLoaded);
+    };
+  }, []);
+  useLayoutEffect(() => {
+    const group = list.current;
+    const syllable = current.current;
+    if (!group || !syllable || group.scrollHeight <= group.clientHeight) return;
+    const bounds = group.getBoundingClientRect();
+    const active = syllable.getBoundingClientRect();
+    // Follow the song inside the syllable list without scrolling the page away from the keys.
+    if (active.top < bounds.top) group.scrollTop += active.top - bounds.top;
+    else if (active.bottom > bounds.bottom) group.scrollTop += active.bottom - bounds.bottom;
+  }, [done, syllables]);
+
   return (
     <div className="lyrics">
       <textarea
+        ref={editor}
         value={lyrics}
         onChange={(e) => setLyrics(e.target.value)}
         onKeyDown={(e) => e.stopPropagation()}
-        rows={Math.min(4, lyrics.split("\n").length)}
+        rows={1}
         lang={lang}
         aria-label="Lyrics to sing"
         placeholder="Type the words to sing"
         title="Sing sings these words to the tune, a line to each of its phrases. Each key sings the next syllable; hold a key while you press the next one to sing legato. A lone “-” between words holds a vowel over several notes; hyphens split a word your way (“ti-ger”)."
       />
-      <div className="syllables" role="group" aria-label="Syllables. Each note sings the marked one; choose another to start there.">
+      <div ref={list} className="syllables" role="group" aria-label="Syllables. Each note sings the marked one; choose another to start there.">
         {syllables.map((s, i) => (
           <span key={i} className={`syl-wrap${s.wordEnd ? " word-end" : ""}`}>
             <button
+              ref={i === done ? current : undefined}
               className={`syl${!demo && i === cursor ? " next" : ""}${i === at ? " now" : ""}${i < done ? " sung" : ""}${s.melisma ? " held" : ""}`}
               onClick={() => setCursor(i)}
               aria-current={!demo && i === cursor ? "step" : undefined}
@@ -82,19 +130,190 @@ function Lyrics() {
           </span>
         ))}
         {!syllables.length && <span className="dim">No words: the keys sing “ah”.</span>}
-        <Chip toggle={false} className="from-start" onClick={() => setCursor(0)} disabled={cursor === 0 && !demo}>
-          From the start
-        </Chip>
       </div>
     </div>
   );
 }
 
-/** The language Latin-script words are read in, in Sing and Speak (other scripts are read by their own). */
+function RestartLyrics() {
+  const cursor = useSing((s) => s.cursor);
+  const demo = useSing((s) => s.playing);
+  const setCursor = useSing((s) => s.setCursor);
+  return (
+    <Chip
+      className="lyrics-restart-icon"
+      toggle={false}
+      onClick={() => setCursor(0)}
+      disabled={cursor === 0 && !demo}
+      aria-label="Restart lyrics"
+      title="Restart lyrics"
+    >
+      <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
+        <path d="M2.6 6A5.6 5.6 0 1 1 2.8 10.5M2.6 2.6V6H6" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+    </Chip>
+  );
+}
+
+function connectMidiForRestart() {
+  const { midi, setMidi } = useStore.getState();
+  if (midi.status !== "on" && midi.status !== "connecting") setMidi(true);
+}
+
+function restartFromKeyboard(event: KeyboardEvent, menuOpen: boolean) {
+  const code = event.code || event.key;
+  if (event.defaultPrevented || event.isComposing || !code || code === "Unidentified") return;
+  if (event.key === "Escape" || event.key === "Tab") return;
+  if ((event.metaKey && event.key !== "Meta") || (event.ctrlKey && event.key !== "Control") || (event.altKey && event.key !== "Alt")) return;
+  const target = event.target instanceof Element ? event.target : null;
+  if (target?.closest("input, textarea, select, [contenteditable]")) return;
+
+  const sing = useSing.getState();
+  if (sing.learningRestart === "keyboard") {
+    event.preventDefault();
+    event.stopPropagation();
+    if (!event.repeat) sing.setRestartTrigger({ kind: "keyboard", code });
+    return;
+  }
+
+  if (target?.closest(".quick-restart") && menuOpen) return;
+  if (target?.closest(".quick-restart, .lyrics-search-trigger") && (event.key === " " || event.key === "Enter")) return;
+  const trigger = sing.restartTrigger;
+  if (!sing.restartEnabled || trigger?.kind !== "keyboard" || trigger.code !== code) return;
+  event.preventDefault();
+  event.stopPropagation();
+  if (!event.repeat) sing.setCursor(0);
+}
+
+function QuickRestartMenu() {
+  const menu = useRef<HTMLDetailsElement>(null);
+  const summary = useRef<HTMLElement>(null);
+  const [choosing, setChoosing] = useState(false);
+  const trigger = useSing((s) => s.restartTrigger);
+  const enabled = useSing((s) => s.restartEnabled);
+  const setRestartEnabled = useSing((s) => s.setRestartEnabled);
+  const setRestartLearning = useSing((s) => s.setRestartLearning);
+  const learning = useSing((s) => s.learningRestart);
+  const midi = useStore((s) => s.midi);
+  const supportsMidi = !inPlugin && midiSupported();
+  const connected = midi.status === "on" && midi.inputs.length > 0;
+  const canConnect = supportsMidi && (midi.status === "off" || midi.status === "denied");
+  const canMapMidi = inPlugin || connected || canConnect;
+  const ready = trigger !== null && (inPlugin || trigger.kind === "keyboard" || connected);
+  const showChoices = !learning && (!trigger || choosing);
+
+  useEffect(() => {
+    const dismiss = (event: PointerEvent) => {
+      const current = menu.current;
+      if (current?.open && !current.contains(event.target as Node)) current.open = false;
+    };
+    const onKey = (event: KeyboardEvent) => {
+      const dialog = document.querySelector(".lyrics-search[open]");
+      if (dialog) {
+        // A modal can briefly leave focus on the document, where the piano listens for keys.
+        if (event.target instanceof Node && !dialog.contains(event.target)) event.stopPropagation();
+        return;
+      }
+      const current = menu.current;
+      if (event.key === "Escape" && current?.open) {
+        event.preventDefault();
+        event.stopPropagation();
+        useSing.getState().setRestartLearning(null);
+        current.open = false;
+        summary.current?.focus();
+        return;
+      }
+      restartFromKeyboard(event, current?.open ?? false);
+    };
+    document.addEventListener("pointerdown", dismiss);
+    document.addEventListener("keydown", onKey, true);
+    return () => {
+      document.removeEventListener("pointerdown", dismiss);
+      document.removeEventListener("keydown", onKey, true);
+      if (useSing.getState().hostRestartRequest !== null) useSing.getState().setRestartLearning(null);
+    };
+  }, []);
+
+  let hint = canMapMidi
+    ? "Click Map MIDI to set a button that resets lyrics while you play. Use Map keyboard for a computer key."
+    : "Click Map keyboard to set a key that resets lyrics while you play.";
+  if (learning === "keyboard") {
+    hint = "Press the keyboard key you want to use.";
+  } else if (learning === "midi") {
+    hint = inPlugin ? "Arm or monitor this MIDI track, then press the pad or button you want to use."
+      : connected ? "Press the pad or button you want to use." : midi.status === "connecting" ? "Waiting for MIDI access." : "Plug in your MIDI controller.";
+  } else if (trigger && !choosing) {
+    if (ready) {
+      hint = enabled ? "Press your assigned key or button to restart the lyrics." : "Turn on to use your saved key or button.";
+      if (inPlugin && enabled) hint = trigger.kind === "host-midi"
+        ? "Press your assigned button while this track receives MIDI."
+        : "Press your assigned key while this window has focus.";
+    } else if (!supportsMidi) {
+      hint = "Choose Map keyboard to use a computer key.";
+    } else if (canConnect) {
+      hint = "Connect MIDI to use your saved button, or choose Map keyboard.";
+    } else {
+      hint = midi.status === "connecting" ? "Waiting for MIDI access." : "Plug in your MIDI controller, or choose Map keyboard.";
+    }
+  }
+
+  const cancel = () => {
+    setChoosing(false);
+    setRestartLearning(null);
+  };
+  const learn = (input: RestartInput) => {
+    setChoosing(false);
+    setRestartLearning(input);
+    if (input === "midi" && !inPlugin) connectMidiForRestart();
+  };
+  const status = learning ? "Listening" : !trigger ? "Set up" : enabled ? "Assigned" : "Off";
+
+  return (
+    <details
+      className="quick-restart"
+      ref={menu}
+      onToggle={(event) => {
+        if (!event.currentTarget.open) cancel();
+      }}
+      onKeyDown={(event) => {
+        if (event.currentTarget.open || event.key === " " || event.key === "Enter") event.stopPropagation();
+      }}
+    >
+      <summary ref={summary} className="chip quick-restart-trigger">
+        Quick Restart <span className={"quick-restart-status" + (enabled && !learning ? " assigned" : "")}>{status}</span>
+      </summary>
+      <div className="quick-restart-menu" data-layout="overlay">
+        <p role="status">{hint}</p>
+        <div className="quick-restart-actions">
+          {!learning && !showChoices && !ready && canConnect && (
+            <Chip toggle={false} onClick={connectMidiForRestart}>Connect MIDI</Chip>
+          )}
+          {showChoices && canMapMidi && (
+            <Chip toggle={false} onClick={() => learn("midi")}>Map MIDI</Chip>
+          )}
+          {(showChoices || (!learning && !ready)) && (
+            <Chip toggle={false} onClick={() => learn("keyboard")}>Map keyboard</Chip>
+          )}
+          {!learning && !showChoices && ready && (
+            <>
+              <Chip toggle={false} onClick={() => setChoosing(true)}>Reset New Button</Chip>
+              <Chip toggle={false} onClick={() => setRestartEnabled(!enabled)}>
+                {enabled ? "Turn off" : "Turn on"}
+              </Chip>
+            </>
+          )}
+          {(learning || choosing) && <Chip toggle={false} onClick={cancel}>Cancel</Chip>}
+        </div>
+      </div>
+    </details>
+  );
+}
+
+/** The language Latin-script words are read in, in Sing and Speak. */
 function LyricsLang() {
   const lang = useSing((s) => s.lang);
   const setLang = useSing((s) => s.setLang);
-  return <LangPick value={lang} onChange={setLang} />;
+  return <LyricsLanguageMenu value={lang} onChange={setLang} />;
 }
 
 function SongControls() {
@@ -268,6 +487,7 @@ export function SingRight() {
   useEffect(ensureDictionary, []);
   const ring = useStore((s) => s.artic.epilarynx >= RING - 0.05);
   const next = useSing((s) => (s.playing ? null : (s.syllables[s.cursor]?.text ?? null)));
+  const setLyrics = useSing((s) => s.setLyrics);
   return (
     <div className="right right-sing">
       {/* the plugin sings what the host plays: no tunes to sing or record */}
@@ -275,7 +495,20 @@ export function SingRight() {
       <Screen watch className="s-roll" title="Pitch">
         <PianoRoll />
       </Screen>
-      <Screen className="s-lyrics" title="Lyrics" tools={inPlugin ? undefined : <LyricsLang />}>
+      <Screen
+        className="s-lyrics"
+        title="Lyrics"
+        tools={(
+          <>
+            {!inPlugin && <LyricsSearch onImport={setLyrics} />}
+            <div className="lyrics-toolbar">
+              {!inPlugin && <LyricsLang />}
+              <QuickRestartMenu />
+              <RestartLyrics />
+            </div>
+          </>
+        )}
+      >
         <Lyrics />
       </Screen>
       <Screen watch className="s-spec" title="Spectrum" sub={ring ? "Ring on" : ""}>
