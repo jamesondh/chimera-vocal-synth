@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { inPlugin } from "../../audio/pluginBridge.ts";
 import { useStore } from "../store.ts";
 import { midiSupported } from "../midi.ts";
@@ -14,6 +14,7 @@ import { PianoRoll } from "./PianoRoll.tsx";
 import { SpectrumView } from "./SpectrumView.tsx";
 import { Chip, Screen } from "./Screen.tsx";
 import { LyricsLanguageMenu } from "./LangPick.tsx";
+import { LyricsSearch } from "./LyricsSearch.tsx";
 import { EncoderPages } from "./Encoder.tsx";
 import { noteName } from "./VoiceControls.tsx";
 import type { InfoFn } from "./AnatomyView.tsx";
@@ -41,6 +42,14 @@ export const singInfo: InfoFn = (_m, _f, tele) => {
   return out;
 };
 
+/** Use the textarea's wrapped height on webviews without CSS field-sizing. */
+function fitLyricsEditor(editor: HTMLTextAreaElement) {
+  const scrollTop = editor.scrollTop;
+  editor.style.height = "0px";
+  editor.style.height = `${editor.scrollHeight + editor.offsetHeight - editor.clientHeight}px`;
+  editor.scrollTop = scrollTop;
+}
+
 function Lyrics() {
   const lyrics = useSing((s) => s.lyrics);
   const lang = useSing((s) => s.lang);
@@ -50,24 +59,62 @@ function Lyrics() {
   const sungAt = useSing((s) => s.at);
   const setLyrics = useSing((s) => s.setLyrics);
   const setCursor = useSing((s) => s.setCursor);
+  const editor = useRef<HTMLTextAreaElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+  const current = useRef<HTMLButtonElement>(null);
   const at = demo ? sungAt : -1;
   const done = demo ? sungAt : cursor;
+
+  useLayoutEffect(() => {
+    const field = editor.current;
+    if (field && !CSS.supports("field-sizing", "content")) fitLyricsEditor(field);
+  }, [lyrics]);
+  useEffect(() => {
+    const field = editor.current;
+    if (!field || CSS.supports("field-sizing", "content")) return;
+    let width = field.offsetWidth;
+    const observer = new ResizeObserver(() => {
+      if (field.offsetWidth === width) return;
+      width = field.offsetWidth;
+      fitLyricsEditor(field);
+    });
+    const fontLoaded = () => fitLyricsEditor(field);
+    observer.observe(field);
+    document.fonts.addEventListener("loadingdone", fontLoaded);
+    return () => {
+      observer.disconnect();
+      document.fonts.removeEventListener("loadingdone", fontLoaded);
+    };
+  }, []);
+  useLayoutEffect(() => {
+    const group = list.current;
+    const syllable = current.current;
+    if (!group || !syllable || group.scrollHeight <= group.clientHeight) return;
+    const bounds = group.getBoundingClientRect();
+    const active = syllable.getBoundingClientRect();
+    // Follow the song inside the syllable list without scrolling the page away from the keys.
+    if (active.top < bounds.top) group.scrollTop += active.top - bounds.top;
+    else if (active.bottom > bounds.bottom) group.scrollTop += active.bottom - bounds.bottom;
+  }, [done, syllables]);
+
   return (
     <div className="lyrics">
       <textarea
+        ref={editor}
         value={lyrics}
         onChange={(e) => setLyrics(e.target.value)}
         onKeyDown={(e) => e.stopPropagation()}
-        rows={Math.min(4, lyrics.split("\n").length)}
+        rows={1}
         lang={lang}
         aria-label="Lyrics to sing"
         placeholder="Type the words to sing"
         title="Sing sings these words to the tune, a line to each of its phrases. Each key sings the next syllable; hold a key while you press the next one to sing legato. A lone “-” between words holds a vowel over several notes; hyphens split a word your way (“ti-ger”)."
       />
-      <div className="syllables" role="group" aria-label="Syllables. Each note sings the marked one; choose another to start there.">
+      <div ref={list} className="syllables" role="group" aria-label="Syllables. Each note sings the marked one; choose another to start there.">
         {syllables.map((s, i) => (
           <span key={i} className={`syl-wrap${s.wordEnd ? " word-end" : ""}`}>
             <button
+              ref={i === done ? current : undefined}
               className={`syl${!demo && i === cursor ? " next" : ""}${i === at ? " now" : ""}${i < done ? " sung" : ""}${s.melisma ? " held" : ""}`}
               onClick={() => setCursor(i)}
               aria-current={!demo && i === cursor ? "step" : undefined}
@@ -129,7 +176,8 @@ function restartFromKeyboard(event: KeyboardEvent, menuOpen: boolean) {
     return;
   }
 
-  if (target?.closest(".quick-restart") && (menuOpen || event.key === " " || event.key === "Enter")) return;
+  if (target?.closest(".quick-restart") && menuOpen) return;
+  if (target?.closest(".quick-restart, .lyrics-search-trigger") && (event.key === " " || event.key === "Enter")) return;
   const trigger = sing.restartTrigger;
   if (!sing.restartEnabled || trigger?.kind !== "keyboard" || trigger.code !== code) return;
   event.preventDefault();
@@ -157,6 +205,12 @@ function QuickRestartMenu() {
       if (current?.open && !current.contains(event.target as Node)) current.open = false;
     };
     const onKey = (event: KeyboardEvent) => {
+      const dialog = document.querySelector(".lyrics-search[open]");
+      if (dialog) {
+        // A modal can briefly leave focus on the document, where the piano listens for keys.
+        if (event.target instanceof Node && !dialog.contains(event.target)) event.stopPropagation();
+        return;
+      }
       const current = menu.current;
       if (event.key === "Escape" && current?.open) {
         event.preventDefault();
@@ -425,6 +479,7 @@ export function SingRight() {
   useEffect(ensureDictionary, []);
   const ring = useStore((s) => s.artic.epilarynx >= RING - 0.05);
   const next = useSing((s) => (s.playing ? null : (s.syllables[s.cursor]?.text ?? null)));
+  const setLyrics = useSing((s) => s.setLyrics);
   return (
     <div className="right right-sing">
       {/* the plugin sings what the host plays: no tunes to sing or record */}
@@ -436,11 +491,14 @@ export function SingRight() {
         className="s-lyrics"
         title="Lyrics"
         tools={inPlugin ? <RestartLyrics /> : (
-          <div className="lyrics-toolbar">
-            <LyricsLang />
-            <QuickRestartMenu />
-            <RestartLyrics />
-          </div>
+          <>
+            <LyricsSearch onImport={setLyrics} />
+            <div className="lyrics-toolbar">
+              <LyricsLang />
+              <QuickRestartMenu />
+              <RestartLyrics />
+            </div>
+          </>
         )}
       >
         <Lyrics />

@@ -60,6 +60,9 @@ bun run test       # wasm build, cargo test --workspace, bun test tests
 The AudioWorklet needs a secure context, so open it on localhost or over HTTPS (for example
 `tailscale serve`). Vercel builds it with `vercel.json`.
 
+In the browser, choose **Find lyrics** in Sing and search for a song title or artist. **Import**
+replaces the current words with lyrics from [LRCLIB](https://lrclib.net/) and restarts at the first syllable.
+
 In Sing mode, open **Quick Restart** above the lyrics. Choose **Map keyboard** and press a computer
 key, or choose **Map MIDI** and press a controller button, pad or pedal. The assigned control
 silently rewinds to the first syllable. Use **Reset New Button** to assign a different control or
