@@ -76,6 +76,10 @@ MIDI notes sing the lyrics, one syllable per note (Sing); play the posture you'v
 the next line of text (Speak); or play mouth drums and hum, with a beat that follows the host's tempo
 (Beatbox). Everything saves with the project, and the voice parameters can be automated.
 
+In the plugin, **Quick Restart → Map MIDI** learns a button from the MIDI sent to the instrument
+track. See [Quick Restart in a DAW](docs/plugin.md#quick-restart-in-a-daw) for routing in Ableton
+Live, REAPER and Logic Pro.
+
 On a Mac (signed and notarised) or on Linux (x86_64), the release installs with one command (or
 download it from [chimera.audio/plugin](https://chimera.audio/plugin/)):
 

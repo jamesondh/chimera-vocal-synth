@@ -105,7 +105,7 @@ fn the_audio_threads_path_does_not_allocate() {
             measured(&mut c, &params(), t, &mut buf, &[Event::Slide { channel: ch, value: 0.4 }, Event::NoteOn { midi: m, velocity: 100.0, channel: ch }, Event::Bend { channel: ch, value: 0.6 }, Event::Bend { channel: 0, value: 0.6 }]);
             measured(&mut c, &params(), t, &mut buf, &[Event::Pressure { channel: ch, value: 0.7 }, Event::KeyPressure { midi: m, value: 0.5 }, Event::Slide { channel: ch, value: 0.9 }]);
             measured(&mut c, &params(), t, &mut buf, &[Event::NoteOn { midi: m + 2, velocity: 60.0, channel: 0 }]);
-            measured(&mut c, &params(), t, &mut buf, &[Event::NoteOff { midi: m }, Event::NoteOff { midi: m + 2 }]);
+            measured(&mut c, &params(), t, &mut buf, &[Event::NoteOff { midi: m, channel: 0 }, Event::NoteOff { midi: m + 2, channel: 0 }]);
         }
         // the editor's commands
         shared.ui_note(UiNote { midi: 60, velocity: 96.0, on: true });
@@ -126,11 +126,11 @@ fn the_audio_threads_path_does_not_allocate() {
             p.hold = Some(true);
         });
         measured(&mut c, &params(), t, &mut buf, &[Event::NoteOn { midi: 57, velocity: 96.0, channel: 0 }]);
-        measured(&mut c, &params(), t, &mut buf, &[Event::NoteOff { midi: 57 }]);
+        measured(&mut c, &params(), t, &mut buf, &[Event::NoteOff { midi: 57, channel: 0 }]);
         // Speak: a note, the buttons, new plans, the chart, a long line
         shared.edit(|p| p.mode = Some(Mode::Speak));
         measured(&mut c, &params(), t, &mut buf, &[Event::NoteOn { midi: 64, velocity: 96.0, channel: 0 }]);
-        measured(&mut c, &params(), t, &mut buf, &[Event::NoteOff { midi: 64 }, Event::NoteOn { midi: 40, velocity: 96.0, channel: 3 }, Event::Bend { channel: 3, value: 0.3 }, Event::AllOff]);
+        measured(&mut c, &params(), t, &mut buf, &[Event::NoteOff { midi: 64, channel: 3 }, Event::NoteOn { midi: 40, velocity: 96.0, channel: 3 }, Event::Bend { channel: 3, value: 0.3 }, Event::AllOff]);
         shared.edit(|p| {
             p.speak_next = true;
             p.speech_cursor = Some(0);
@@ -170,8 +170,8 @@ fn the_audio_threads_path_does_not_allocate() {
             measured(&mut c, &params(), at(beats), &mut buf, &[]);
             beats += 0.027;
         }
-        measured(&mut c, &params(), at(0.0), &mut buf, &[Event::NoteOff { midi: 64 }]);
-        measured(&mut c, &params(), Transport::default(), &mut buf, &[Event::NoteOn { midi: 64, velocity: 96.0, channel: 0 }, Event::NoteOff { midi: 64 }]);
+        measured(&mut c, &params(), at(0.0), &mut buf, &[Event::NoteOff { midi: 64, channel: 0 }]);
+        measured(&mut c, &params(), Transport::default(), &mut buf, &[Event::NoteOn { midi: 64, velocity: 96.0, channel: 0 }, Event::NoteOff { midi: 64, channel: 0 }]);
         // and running by itself while the host is stopped
         shared.edit(|p| p.beat_playing = Some(true));
         for _ in 0..10 {

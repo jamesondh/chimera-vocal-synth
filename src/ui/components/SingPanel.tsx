@@ -191,12 +191,15 @@ function QuickRestartMenu() {
   const [choosing, setChoosing] = useState(false);
   const trigger = useSing((s) => s.restartTrigger);
   const enabled = useSing((s) => s.restartEnabled);
+  const setRestartEnabled = useSing((s) => s.setRestartEnabled);
+  const setRestartLearning = useSing((s) => s.setRestartLearning);
   const learning = useSing((s) => s.learningRestart);
   const midi = useStore((s) => s.midi);
-  const supportsMidi = midiSupported();
+  const supportsMidi = !inPlugin && midiSupported();
   const connected = midi.status === "on" && midi.inputs.length > 0;
   const canConnect = supportsMidi && (midi.status === "off" || midi.status === "denied");
-  const ready = trigger !== null && (trigger.kind === "keyboard" || connected);
+  const canMapMidi = inPlugin || connected || canConnect;
+  const ready = trigger !== null && (inPlugin || trigger.kind === "keyboard" || connected);
   const showChoices = !learning && (!trigger || choosing);
 
   useEffect(() => {
@@ -215,7 +218,7 @@ function QuickRestartMenu() {
       if (event.key === "Escape" && current?.open) {
         event.preventDefault();
         event.stopPropagation();
-        useSing.setState({ learningRestart: null });
+        useSing.getState().setRestartLearning(null);
         current.open = false;
         summary.current?.focus();
         return;
@@ -227,19 +230,24 @@ function QuickRestartMenu() {
     return () => {
       document.removeEventListener("pointerdown", dismiss);
       document.removeEventListener("keydown", onKey, true);
+      if (useSing.getState().hostRestartRequest !== null) useSing.getState().setRestartLearning(null);
     };
   }, []);
 
-  let hint = connected || canConnect
+  let hint = canMapMidi
     ? "Click Map MIDI to set a button that resets lyrics while you play. Use Map keyboard for a computer key."
     : "Click Map keyboard to set a key that resets lyrics while you play.";
   if (learning === "keyboard") {
     hint = "Press the keyboard key you want to use.";
   } else if (learning === "midi") {
-    hint = connected ? "Press the pad or button you want to use." : midi.status === "connecting" ? "Waiting for MIDI access." : "Plug in your MIDI controller.";
+    hint = inPlugin ? "Arm or monitor this MIDI track, then press the pad or button you want to use."
+      : connected ? "Press the pad or button you want to use." : midi.status === "connecting" ? "Waiting for MIDI access." : "Plug in your MIDI controller.";
   } else if (trigger && !choosing) {
     if (ready) {
       hint = enabled ? "Press your assigned key or button to restart the lyrics." : "Turn on to use your saved key or button.";
+      if (inPlugin && enabled) hint = trigger.kind === "host-midi"
+        ? "Press your assigned button while this track receives MIDI."
+        : "Press your assigned key while this window has focus.";
     } else if (!supportsMidi) {
       hint = "Choose Map keyboard to use a computer key.";
     } else if (canConnect) {
@@ -251,12 +259,12 @@ function QuickRestartMenu() {
 
   const cancel = () => {
     setChoosing(false);
-    useSing.setState({ learningRestart: null });
+    setRestartLearning(null);
   };
   const learn = (input: RestartInput) => {
     setChoosing(false);
-    useSing.setState({ learningRestart: input });
-    if (input === "midi") connectMidiForRestart();
+    setRestartLearning(input);
+    if (input === "midi" && !inPlugin) connectMidiForRestart();
   };
   const status = learning ? "Listening" : !trigger ? "Set up" : enabled ? "Assigned" : "Off";
 
@@ -280,16 +288,16 @@ function QuickRestartMenu() {
           {!learning && !showChoices && !ready && canConnect && (
             <Chip toggle={false} onClick={connectMidiForRestart}>Connect MIDI</Chip>
           )}
+          {showChoices && canMapMidi && (
+            <Chip toggle={false} onClick={() => learn("midi")}>Map MIDI</Chip>
+          )}
           {(showChoices || (!learning && !ready)) && (
             <Chip toggle={false} onClick={() => learn("keyboard")}>Map keyboard</Chip>
-          )}
-          {showChoices && (connected || canConnect) && (
-            <Chip toggle={false} onClick={() => learn("midi")}>Map MIDI</Chip>
           )}
           {!learning && !showChoices && ready && (
             <>
               <Chip toggle={false} onClick={() => setChoosing(true)}>Reset New Button</Chip>
-              <Chip toggle={false} onClick={() => useSing.setState({ restartEnabled: !enabled })}>
+              <Chip toggle={false} onClick={() => setRestartEnabled(!enabled)}>
                 {enabled ? "Turn off" : "Turn on"}
               </Chip>
             </>
@@ -490,11 +498,11 @@ export function SingRight() {
       <Screen
         className="s-lyrics"
         title="Lyrics"
-        tools={inPlugin ? <RestartLyrics /> : (
+        tools={(
           <>
-            <LyricsSearch onImport={setLyrics} />
+            {!inPlugin && <LyricsSearch onImport={setLyrics} />}
             <div className="lyrics-toolbar">
-              <LyricsLang />
+              {!inPlugin && <LyricsLang />}
               <QuickRestartMenu />
               <RestartLyrics />
             </div>
