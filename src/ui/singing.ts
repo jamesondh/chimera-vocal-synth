@@ -9,7 +9,8 @@
  */
 import { create } from "zustand";
 import { engine } from "../audio/AudioEngine.ts";
-import { inPlugin, setParam } from "../audio/pluginBridge.ts";
+import { inPlugin, ipc, setParam } from "../audio/pluginBridge.ts";
+import type { MidiTrigger } from "./midi.ts";
 import { g2p, zh } from "./speech.ts";
 import { hasHan, lyricsToSyllables, type Lang, type Syllable } from "../wasm/engine.ts";
 import { planSong, planNoteOn, planNoteOff, planMelisma } from "../wasm/engine.ts";
@@ -38,6 +39,15 @@ const DEFAULT_LYRICS_OF: Record<Lang, string> = { en: DEFAULT_LYRICS, tr: "Merha
 /** sung when the lyrics are empty */
 const AH: Syllable = { text: "ah", onset: [], nucleus: { ipa: "ɑ", stress: 1 }, coda: [], wordEnd: true, phraseEnd: false };
 
+export interface HostMidiRestart {
+  kind: "note" | "cc" | "program";
+  channel: number;
+  number: number;
+}
+
+type RestartTrigger = MidiTrigger | { kind: "keyboard"; code: string } | { kind: "host-midi"; midi: HostMidiRestart };
+export type RestartInput = "keyboard" | "midi";
+
 interface SingState {
   lyrics: string;
   /** the language Latin-script words are read in: the lyrics here, and Speak's text (one setting
@@ -46,6 +56,10 @@ interface SingState {
   syllables: Syllable[];
   /** the syllable the next key sings */
   cursor: number;
+  restartTrigger: RestartTrigger | null;
+  restartEnabled: boolean;
+  learningRestart: RestartInput | null;
+  hostRestartRequest: number | null;
   /** vibrato depth on held vowels (cents) */
   vibrato: number;
   /** the tune Sing sings the words to (a TUNES id) */
@@ -61,6 +75,9 @@ interface SingState {
   setLyrics: (text: string) => void;
   setLang: (lang: Lang) => void;
   setCursor: (i: number) => void;
+  setRestartTrigger: (trigger: RestartTrigger | null) => void;
+  setRestartEnabled: (enabled: boolean) => void;
+  setRestartLearning: (input: RestartInput | null) => void;
   setVibrato: (cents: number) => void;
   setTune: (id: string) => void;
   setTempo: (x: number) => void;
@@ -69,19 +86,38 @@ interface SingState {
 
 const KEPT = "chimera-sing";
 
+function midiNumber(value: unknown, limit = 128): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0 && value < limit;
+}
+
+function restoreTrigger(value: unknown): RestartTrigger | null {
+  if (!value || typeof value !== "object") return null;
+  const { kind, code, channel, number, command, inputId } = value as Record<string, unknown>;
+  if (kind === "keyboard" && typeof code === "string" && code && code !== "Escape" && code !== "Tab") return { kind, code };
+  if (typeof inputId !== "string") return null;
+  if (kind === "transport" && (command === "start" || command === "continue" || command === "stop")) return { inputId, kind, command };
+  if ((kind === "note" || kind === "cc" || kind === "program") && midiNumber(channel, 16) && midiNumber(number, kind === "cc" ? 120 : 128)) {
+    return { inputId, kind, channel, number };
+  }
+  return null;
+}
+
 /**
- * the last session's words and their language, tune, tempo and key (anything missing or odd: the
- * defaults). Not in the plugin: the project keeps its words, and every instance shares this storage.
+ * The last browser session's words, restart assignment and song settings. Plugin projects keep their
+ * own settings.
  */
-function kept(): { lyrics: string; lang: Lang; tune: string; tempo: number; key: number } {
-  const d = { lyrics: DEFAULT_LYRICS, lang: "en" as Lang, tune: TUNES[0].id, tempo: 1, key: 0 };
+function kept(): Pick<SingState, "lyrics" | "lang" | "restartTrigger" | "restartEnabled" | "tune" | "tempo" | "key"> {
+  const d = { lyrics: DEFAULT_LYRICS, lang: "en" as Lang, restartTrigger: null, restartEnabled: false, tune: TUNES[0].id, tempo: 1, key: 0 };
   if (inPlugin) return d;
   try {
     const k = JSON.parse(localStorage.getItem(KEPT) ?? "null") as Record<string, unknown> | null;
     if (!k) return d;
+    const restartTrigger = restoreTrigger(k.restartTrigger);
     return {
       lyrics: typeof k.lyrics === "string" ? k.lyrics : d.lyrics,
       lang: k.lang === "tr" || k.lang === "fi" ? k.lang : d.lang,
+      restartTrigger,
+      restartEnabled: restartTrigger !== null && k.restartEnabled !== false,
       tune: TUNES.some((t) => t.id === k.tune) ? (k.tune as string) : d.tune,
       tempo: typeof k.tempo === "number" && k.tempo >= 0.5 && k.tempo <= 1.5 ? k.tempo : d.tempo,
       key: typeof k.key === "number" && Math.abs(k.key) <= 12 ? Math.round(k.key) : d.key,
@@ -92,6 +128,17 @@ function kept(): { lyrics: string; lang: Lang; tune: string; tempo: number; key:
 }
 
 const atLoad = kept();
+
+function savePluginRestart(trigger: RestartTrigger | null, enabled: boolean) {
+  if (!inPlugin) return;
+  ipc({
+    type: "restartShortcut",
+    midi: trigger?.kind === "host-midi" ? trigger.midi : null,
+    key: trigger?.kind === "keyboard" ? trigger.code : null,
+    enabled,
+  });
+}
+
 /** the player's words and their language while a demo song's are in the lyrics */
 let ownWords: { lyrics: string; lang: Lang } | null = null;
 
@@ -100,6 +147,10 @@ export const useSing = create<SingState>((set, get) => ({
   lang: atLoad.lang,
   syllables: lyricsToSyllables(atLoad.lyrics, atLoad.lang),
   cursor: 0,
+  restartTrigger: atLoad.restartTrigger,
+  restartEnabled: atLoad.restartEnabled,
+  learningRestart: null,
+  hostRestartRequest: null,
   vibrato: 35,
   tune: atLoad.tune,
   tempo: atLoad.tempo,
@@ -130,6 +181,21 @@ export const useSing = create<SingState>((set, get) => ({
     if (inPlugin) engine.pluginCursor(index);
     else set({ cursor: index });
   },
+  setRestartTrigger: (trigger) => {
+    const enabled = trigger !== null;
+    set({ restartTrigger: trigger, restartEnabled: enabled, learningRestart: null, hostRestartRequest: null });
+    savePluginRestart(trigger, enabled);
+  },
+  setRestartEnabled: (enabled) => {
+    set({ restartEnabled: enabled });
+    savePluginRestart(get().restartTrigger, enabled);
+  },
+  setRestartLearning: (input) => {
+    const previous = get().hostRestartRequest;
+    const id = inPlugin && input === "midi" ? (crypto.getRandomValues(new Uint32Array(1))[0] || 1) : null;
+    set({ learningRestart: input, hostRestartRequest: id });
+    if (id !== null || previous !== null) ipc({ type: "learnRestart", id });
+  },
   setVibrato: (cents) => {
     set({ vibrato: cents });
     if (inPlugin) setParam("vibrato", cents);
@@ -159,9 +225,10 @@ export const useSing = create<SingState>((set, get) => ({
 
 useSing.subscribe((s, p) => {
   if (inPlugin) return;
-  if (s.lyrics === p.lyrics && s.lang === p.lang && s.tune === p.tune && s.tempo === p.tempo && s.key === p.key) return;
+  if (s.lyrics === p.lyrics && s.lang === p.lang && s.restartTrigger === p.restartTrigger && s.restartEnabled === p.restartEnabled && s.tune === p.tune && s.tempo === p.tempo && s.key === p.key) return;
   try {
-    localStorage.setItem(KEPT, JSON.stringify({ lyrics: s.lyrics, lang: s.lang, tune: s.tune, tempo: s.tempo, key: s.key }));
+    const { lyrics, lang, restartTrigger, restartEnabled, tune, tempo, key } = s;
+    localStorage.setItem(KEPT, JSON.stringify({ lyrics, lang, restartTrigger, restartEnabled, tune, tempo, key }));
   } catch {
     // not kept: the session still works
   }

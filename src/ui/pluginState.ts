@@ -6,7 +6,7 @@ import { engine } from "../audio/AudioEngine.ts";
 import { ARTIC_PARAMS, SOURCE_PARAMS, clipboardShortcuts, dbToVolume, gestureOpen, setRevision } from "../audio/pluginBridge.ts";
 import type { BeatStep, BodyMix, HumanArtic, Syllable, VoiceSource } from "../wasm/engine.ts";
 import { TELE_LABELS, decodeTelemetry } from "../worklet/telemetry.ts";
-import { clearPluginNotes, followPluginNote, roll, useSing } from "./singing.ts";
+import { clearPluginNotes, followPluginNote, roll, useSing, type HostMidiRestart } from "./singing.ts";
 import { followSpoken, useSpeech } from "./speech.ts";
 import { useStore } from "./store.ts";
 
@@ -29,7 +29,7 @@ type Params = Record<string, number>;
 interface Snapshot {
   revision: number;
   syllablesVersion: number;
-  settings: { lyrics: string; body: BodyMix; mode: "sing" | "play" | "speak" | "beatbox"; artic: Partial<HumanArtic>; tipFree: boolean; voiced: boolean; f0: number; speech: { text: string; ipa: boolean; rate: number }; beat: { steps: (BeatStep | null)[]; bpm: number; swing: number; preset: string | null; mic: boolean; follow: boolean } };
+  settings: { lyrics: string; restartMidi: HostMidiRestart | null; restartKey: string | null; restartShortcutEnabled: boolean; body: BodyMix; mode: "sing" | "play" | "speak" | "beatbox"; artic: Partial<HumanArtic>; tipFree: boolean; voiced: boolean; f0: number; speech: { text: string; ipa: boolean; rate: number }; beat: { steps: (BeatStep | null)[]; bpm: number; swing: number; preset: string | null; mic: boolean; follow: boolean } };
   params: Params;
   syllables: Syllable[];
   cursor: number;
@@ -81,7 +81,13 @@ function adopt(s: Snapshot): void {
   for (const [key, id] of Object.entries(ARTIC_PARAMS)) (artic as unknown as Params)[key] = s.params[id];
   const { mic, ...beat } = s.settings.beat;
   useStore.setState({ started: true, mode: s.settings.mode, body: s.settings.body, source, artic, tipFree: s.settings.tipFree, volume: dbToVolume(s.params.gain), hold: false, heldNotes: [], mic, beat: { ...beat, playing: false, following: false, hostBpm: 0 } });
-  useSing.setState({ lyrics: s.settings.lyrics, syllables: s.syllables, cursor: s.cursor, vibrato: s.params.vibrato });
+  const { restartMidi, restartKey, restartShortcutEnabled } = s.settings;
+  const restartTrigger = restartKey ? { kind: "keyboard", code: restartKey } as const
+    : restartMidi ? { kind: "host-midi", midi: restartMidi } as const : null;
+  useSing.setState({
+    lyrics: s.settings.lyrics, syllables: s.syllables, cursor: s.cursor, vibrato: s.params.vibrato,
+    restartTrigger, restartEnabled: restartTrigger !== null && restartShortcutEnabled, learningRestart: null, hostRestartRequest: null,
+  });
   linesGeneration = s.speech.generation;
   const { text, ipa, rate } = s.settings.speech;
   useSpeech.setState({ text, ipa, rate, lines: s.speech.lines, cursor: s.speechCursor });
@@ -168,7 +174,15 @@ async function poll(): Promise<void> {
     const st = useStore.getState();
     if (note >= 0 && st.mode === "play") useStore.setState({ source: { ...st.source, f0: 440 * Math.pow(2, (note - 69) / 12) } });
   }
-  if (++frames % PARAMS_EVERY === 0) followParams(await getJson<Params>("/params"));
+  if (++frames % PARAMS_EVERY === 0) {
+    const id = useSing.getState().hostRestartRequest;
+    if (id !== null) {
+      const learned = await getJson<{ id: number; midi: HostMidiRestart } | null>("/restart-learned");
+      const sing = useSing.getState();
+      if (learned?.id === id && sing.hostRestartRequest === id) sing.setRestartTrigger({ kind: "host-midi", midi: learned.midi });
+    }
+    followParams(await getJson<Params>("/params"));
+  }
 }
 
 let answered = performance.now();

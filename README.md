@@ -60,6 +60,11 @@ bun run test       # wasm build, cargo test --workspace, bun test tests
 The AudioWorklet needs a secure context, so open it on localhost or over HTTPS (for example
 `tailscale serve`). Vercel builds it with `vercel.json`.
 
+In Sing mode, open **Quick Restart** above the lyrics. Choose **Map keyboard** and press a computer
+key, or choose **Map MIDI** and press a controller button, pad or pedal. The assigned control
+silently rewinds to the first syllable. Use **Reset New Button** to assign a different control or
+**Turn off** to pause the assignment. The restart icon rewinds with a click.
+
 ## As a plugin
 
 Early: a CLAP, VST3 and AU instrument for macOS, and CLAP and VST3 for Windows, with the same UI in
@@ -67,6 +72,10 @@ a webview, in a window you can resize. On Linux (CLAP and VST3) the same UI open
 MIDI notes sing the lyrics, one syllable per note (Sing); play the posture you've set (Play); say
 the next line of text (Speak); or play mouth drums and hum, with a beat that follows the host's tempo
 (Beatbox). Everything saves with the project, and the voice parameters can be automated.
+
+In the plugin, **Quick Restart → Map MIDI** learns a button from the MIDI sent to the instrument
+track. See [Quick Restart in a DAW](docs/plugin.md#quick-restart-in-a-daw) for routing in Ableton
+Live, REAPER and Logic Pro.
 
 On a Mac (signed and notarised) or on Linux (x86_64), the release installs with one command (or
 download it from [chimera.audio/plugin](https://chimera.audio/plugin/)):
