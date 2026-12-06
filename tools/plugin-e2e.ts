@@ -169,6 +169,86 @@ try {
   await until("playing again goes back to it", async () => (await next()) === "two");
   await host("stop");
 
+  // MIDI learn receives the same events from the harness as it does from a DAW.
+  await page.locator(".lyrics textarea").fill("one two three four");
+  await until("the new lyrics are ready", async () => (await page.locator(".syl").count()) === 4 && (await next()) === "one");
+  const restart = page.locator(".quick-restart");
+  const restartSummary = restart.locator("summary");
+  await restartSummary.click();
+  check("Quick Restart uses MIDI learn", (await restart.getByRole("combobox").count()) === 0);
+  await restart.getByRole("button", { name: "Map MIDI" }).click();
+  await restartSummary.getByText("Listening").waitFor();
+  await page.screenshot({ path: `${outDir}/sing-restart-listening.png` });
+  const beforeLearn = (await rollNotes()).length;
+  await host("note", 24);
+  await host("off", 24);
+  await until("pressing a pad saves the received MIDI note", async () => (await state()).settings.restartMidi?.number === 24);
+  check("learning a MIDI note does not sing", (await rollNotes()).length === beforeLearn);
+  await restartSummary.press("Escape");
+  await host("note", 60);
+  await until("a melody note advances the lyrics", async () => (await next()) === "two");
+  const beforeCue = (await rollNotes()).length;
+  await host("note", 24);
+  await host("off", 24);
+  await until("the reserved MIDI note rewinds the lyrics", async () => (await next()) === "one");
+  check("the reserved MIDI note does not sing", (await rollNotes()).length === beforeCue);
+  await host("off", 60);
+
+  await restartSummary.click();
+  await restart.getByRole("button", { name: "Reset New Button" }).click();
+  await restart.getByRole("button", { name: "Map MIDI" }).click();
+  await restartSummary.getByText("Listening").waitFor();
+  const sendCc = (value: number) => host("cc", JSON.stringify([0, 64, value]));
+  await sendCc(1);
+  await sendCc(0);
+  await until("a controller button can replace the pad", async () => {
+    const { restartMidi } = (await state()).settings;
+    return restartMidi?.kind === "cc" && restartMidi.number === 64;
+  });
+  await restartSummary.press("Escape");
+  const controlSettings = await state();
+  await host("restore", JSON.stringify(controlSettings.settings));
+  await until("the project restores the CC assignment", async () => {
+    const { revision, settings } = await state();
+    return revision !== controlSettings.revision && settings.restartMidi?.number === 64;
+  });
+  await until("the editor adopts the restored cursor and clears the old notes", async () =>
+    (await next()) === "one" && (await rollNotes()).length === 0);
+  await host("note", 60);
+  await until("a held melody note advances the restored lyrics", async () =>
+    (await next()) === "two" && (await rollNotes()).at(-1)?.t1 === null);
+  const beforeCc = await rollNotes();
+  await sendCc(1);
+  await sendCc(0);
+  await until("the mapped controller button rewinds the lyrics", async () => (await next()) === "one");
+  const afterCc = await rollNotes();
+  check("the mapped controller button keeps the same sounding note", afterCc.length === beforeCc.length && afterCc.at(-1)?.t1 === null, afterCc);
+  await host("off", 60);
+
+  await restartSummary.click();
+  await restart.getByRole("button", { name: "Turn off" }).click();
+  await until("turning off keeps the saved assignment", async () => {
+    const { settings } = await state();
+    return settings.restartMidi?.number === 64 && settings.restartShortcutEnabled === false;
+  });
+  await restart.getByRole("button", { name: "Reset New Button" }).click();
+  await restart.getByRole("button", { name: "Map keyboard" }).click();
+  await page.keyboard.press("d");
+  await until("a computer key replaces the MIDI note in the project", async () => {
+    const { settings } = await state();
+    return settings.restartMidi === null && settings.restartKey === "KeyD" && settings.restartShortcutEnabled === true;
+  });
+  await restartSummary.press("Escape");
+  await host("note", 62);
+  await until("a new melody note advances the lyrics", async () => (await next()) === "two");
+  const beforeShortcut = (await rollNotes()).length;
+  await page.keyboard.press("d");
+  await until("the assigned computer key rewinds the lyrics", async () => (await next()) === "one");
+  check("the assigned computer key does not sing", (await rollNotes()).length === beforeShortcut);
+  await host("off", 62);
+  await page.locator(".lyrics textarea").fill("one two three");
+  await until("back to three syllables after testing Quick Restart", async () => (await page.locator(".syl").count()) === 3);
+
   // ---- parameters: both ways, and one gesture per drag
   const vibrato = page.getByRole("slider", { name: "Vibrato" });
   await vibrato.focus();

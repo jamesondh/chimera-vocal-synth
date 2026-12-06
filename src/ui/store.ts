@@ -7,9 +7,9 @@ import { defaultF0, PRESETS, sameBody, type BodyMix } from "./body.ts";
 import { creatureById } from "../wasm/engine.ts";
 import type { ParamDef } from "../wasm/types.ts";
 import { BEAT_PRESETS, BASS_NOTE, beatReady, parseBeat, type BeatStep } from "../wasm/engine.ts";
-import { singNoteOn, singNoteOff, stopSinging } from "./singing.ts";
+import { singNoteOn, singNoteOff, stopSinging, useSing } from "./singing.ts";
 import { stopSpeaking } from "./speech.ts";
-import { connectMidi, disconnectMidi, type MidiStatus } from "./midi.ts";
+import { connectMidi, disconnectMidi, matchesMidiTrigger, type MidiStatus } from "./midi.ts";
 
 export type Mode = "play" | "speak" | "sing" | "bestiary" | "beatbox";
 
@@ -209,7 +209,10 @@ export const useStore = create<State>((set, get) => ({
       if (poseBeforeBeat) get().setArtic(poseBeforeBeat.artic, poseBeforeBeat.tipFree);
       poseBeforeBeat = null;
     }
-    if (prev === "sing") stopSinging();
+    if (prev === "sing") {
+      useSing.setState({ learningRestart: null });
+      stopSinging();
+    }
     // speech and song breathe by themselves: a held breath would drone under them
     if (m === "speak" || m === "sing") set({ hold: false });
     if (m === "beatbox") {
@@ -421,9 +424,9 @@ export const useStore = create<State>((set, get) => ({
   setView: (v) => set((s) => ({ view: { ...s.view, ...v } })),
   midi: { status: "off", inputs: [] },
   setMidi: (on) => {
-    const noteOff = (n: number) => get().noteOff(n);
     if (!on) {
       disconnectMidi();
+      if (useSing.getState().learningRestart === "midi") useSing.setState({ learningRestart: null });
       set({ midi: { status: "off", inputs: [] } });
       return;
     }
@@ -435,10 +438,25 @@ export const useStore = create<State>((set, get) => ({
         void get().start();
         get().noteOn(n, v);
       },
-      noteOff,
+      noteOff: (n) => get().noteOff(n),
+      trigger: (trigger) => {
+        if (get().mode !== "sing") return false;
+        const sing = useSing.getState();
+        if (sing.learningRestart === "midi") {
+          sing.setRestartTrigger(trigger);
+          return true;
+        }
+        const mapped = sing.restartTrigger;
+        if (!sing.restartEnabled || !mapped || mapped.kind === "keyboard" || mapped.kind === "host-midi" || !matchesMidiTrigger(mapped, trigger)) return false;
+        sing.setCursor(0);
+        return true;
+      },
       inputs: (names) => set({ midi: { status: "on", inputs: names } }),
     }).catch(() => {
-      if (get().midi.status === "connecting") set({ midi: { status: "denied", inputs: [] } });
+      if (get().midi.status === "connecting") {
+        if (useSing.getState().learningRestart === "midi") useSing.setState({ learningRestart: null });
+        set({ midi: { status: "denied", inputs: [] } });
+      }
     });
   },
 }));

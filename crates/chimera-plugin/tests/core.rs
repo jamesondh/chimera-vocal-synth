@@ -5,7 +5,7 @@ use chimera::control::beat_player::BeatPlayer;
 use chimera::phonetics::Syllable;
 use chimera::phonetics::beatbox::{BEAT_SOUNDS, BeatStep, parse_beat};
 use chimera::phonetics::syllables::lyrics_to_syllables;
-use chimera_plugin::core::{BEAT_LATENCY, BeatSettings, Core, DEFAULT_LYRICS, Event, Mode, NOT_SPEAKING, Prepared, SAYING_PAD, Settings, Shared, Transport, UiNote, VoiceParams, drum_pad};
+use chimera_plugin::core::{BEAT_LATENCY, BeatSettings, Core, DEFAULT_LYRICS, Event, MidiRestartKind, Mode, NOT_SPEAKING, Prepared, SAYING_PAD, Settings, Shared, Transport, UiNote, VoiceParams, drum_pad};
 use chimera_plugin::{ChimeraParams, g2p};
 use chimera_plugin::speech::{SpeechSettings, plan_lines, plan_pad};
 use std::sync::atomic::Ordering;
@@ -77,7 +77,7 @@ fn bend(channel: u8, value: f32) -> Event {
 }
 
 fn off(midi: u8) -> Event {
-    Event::NoteOff { midi }
+    Event::NoteOff { midi, channel: 0 }
 }
 
 fn peak(x: &[f32]) -> f32 {
@@ -147,6 +147,73 @@ fn reset_silences_and_rewinds_and_the_song_sounds_again() {
     let again = run(&mut c, &shared, &[(0, on(57))], s / 2, |_| 256);
     let (a, b) = (peak(&first), peak(&again));
     assert!((a - b).abs() < 0.25 * a, "not the same note after reset: peaks {a} and {b}");
+}
+
+#[test]
+fn a_saved_restart_note_is_silent() {
+    let settings: Settings = serde_json::from_str(r#"{"lyrics":"one two three","startSyllable":1,"restartMidi":{"kind":"note","channel":0,"number":24},"restartShortcutEnabled":true}"#).unwrap();
+    let shared = Shared::default();
+    let mut c = core_with(&settings, &shared);
+    assert_eq!(c.singer().cursor(), 1);
+    let cue = run(&mut c, &shared, &[(0, on(24)), (256, off(24))], 512, |_| 256);
+    assert_eq!((c.singer().cursor(), c.singer().sounding_note()), (0, None));
+    assert_eq!(shared.note_serial.load(Ordering::Relaxed), 0);
+    assert!(peak(&cue) < 1e-4);
+
+    let sung = run(&mut c, &shared, &[(0, on(60))], (FS / 4.0) as usize, |_| 256);
+    assert_eq!(c.singer().cursor(), 1);
+    assert!(peak(&sung) > 0.01);
+}
+
+#[test]
+fn releasing_a_mapped_pad_keeps_the_same_pitch_held_on_another_channel() {
+    let settings: Settings = serde_json::from_str(r#"{"lyrics":"one two three","restartMidi":{"kind":"note","channel":2,"number":60},"restartShortcutEnabled":true}"#).unwrap();
+    let shared = Shared::default();
+    let mut c = core_with(&settings, &shared);
+    c.event(on(60));
+    assert_eq!(c.singer().cursor(), 1);
+    c.event(on_ch(60, 2));
+    c.event(Event::NoteOff { midi: 60, channel: 2 });
+    assert_eq!((c.singer().cursor(), c.singer().sounding_note()), (0, Some(60)));
+    c.event(off(60));
+    assert_eq!(c.singer().sounding_note(), None);
+}
+
+#[test]
+fn midi_learn_restarts_on_a_switch_press_once() {
+    let shared = Shared::default();
+    let mut c = core_with(&Settings { lyrics: "one two three".into(), ..Settings::default() }, &shared);
+    let cc = |value| Event::ControlChange { channel: 2, number: 64, value };
+    shared.edit(|p| p.learn_restart = Some(Some(17)));
+    let _ = run(&mut c, &shared, &[(0, cc(0.0)), (8, cc(1.0))], 32, |_| 32);
+    let learned = shared.learned_restart.lock().unwrap().unwrap();
+    assert_eq!(learned.id, 17);
+    assert_eq!((learned.midi.kind, learned.midi.channel, learned.midi.number), (MidiRestartKind::Cc, 2, 64));
+
+    shared.edit(|p| p.restart_midi = Some(Some(learned.midi)));
+    let _ = run(&mut c, &shared, &[(0, on(60)), (8, cc(1.0))], 32, |_| 32);
+    assert_eq!(c.singer().cursor(), 1, "a repeated high value is still the held press");
+    c.event(cc(0.0));
+    assert_eq!(c.singer().cursor(), 1, "releasing a switch must not restart the lyrics");
+    c.event(cc(1.0));
+    assert_eq!((c.singer().cursor(), c.singer().sounding_note()), (0, Some(60)));
+}
+
+#[test]
+fn midi_learn_matches_the_program_and_channel() {
+    let shared = Shared::default();
+    let mut c = core_with(&Settings { lyrics: "one two three".into(), ..Settings::default() }, &shared);
+    let cue = Event::ProgramChange { channel: 2, number: 12 };
+    shared.edit(|p| p.learn_restart = Some(Some(17)));
+    let _ = run(&mut c, &shared, &[(0, cue)], 32, |_| 32);
+    let learned = shared.learned_restart.lock().unwrap().unwrap();
+    assert_eq!(learned.midi.kind, MidiRestartKind::Program);
+
+    shared.edit(|p| p.restart_midi = Some(Some(learned.midi)));
+    let _ = run(&mut c, &shared, &[(0, on(60)), (8, Event::ProgramChange { channel: 0, number: 12 })], 32, |_| 32);
+    assert_eq!(c.singer().cursor(), 1);
+    c.event(cue);
+    assert_eq!((c.singer().cursor(), c.singer().sounding_note()), (0, Some(60)));
 }
 
 /// nih-plug turns flush-to-zero on around `process`. The voice must stay stable and sound the same.

@@ -163,13 +163,16 @@ pub struct Settings {
     pub f0: f64,
     /// where the lyrics restart when the transport starts
     pub start_syllable: usize,
+    pub restart_midi: Option<MidiRestart>,
+    pub restart_key: Option<String>,
+    pub restart_shortcut_enabled: bool,
     pub speech: SpeechSettings,
     pub beat: BeatSettings,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { version: 1, lyrics: DEFAULT_LYRICS.to_string(), body: BodyMix::MALE, mode: Mode::Sing, artic: ArticPatch::default(), tip_free: true, voiced: true, f0: 110.0, start_syllable: 0, speech: SpeechSettings::default(), beat: BeatSettings::default() }
+        Settings { version: 1, lyrics: DEFAULT_LYRICS.to_string(), body: BodyMix::MALE, mode: Mode::Sing, artic: ArticPatch::default(), tip_free: true, voiced: true, f0: 110.0, start_syllable: 0, restart_midi: None, restart_key: None, restart_shortcut_enabled: false, speech: SpeechSettings::default(), beat: BeatSettings::default() }
     }
 }
 
@@ -204,12 +207,39 @@ pub struct Transport {
     pub samples: usize,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum MidiRestartKind {
+    Note,
+    Cc,
+    Program,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MidiRestart {
+    pub kind: MidiRestartKind,
+    pub channel: u8,
+    pub number: u8,
+}
+
+impl MidiRestart {
+    pub fn valid(self) -> bool {
+        self.channel < 16 && self.number < if self.kind == MidiRestartKind::Cc { 120 } else { 128 }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Serialize)]
+pub struct LearnedRestart {
+    pub id: u32,
+    pub midi: MidiRestart,
+}
+
 /// A host event, at the point in the block [`Core::event`] is called. Channels are 0–15.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Event {
     /// `velocity` in MIDI units (0–127)
     NoteOn { midi: u8, velocity: f64, channel: u8 },
-    NoteOff { midi: u8 },
+    NoteOff { midi: u8, channel: u8 },
     /// all notes off, all sound off, a choke
     AllOff,
     /// 0..1, 0.5 centred
@@ -220,6 +250,9 @@ pub enum Event {
     KeyPressure { midi: u8, value: f32 },
     /// CC 74, 0..1
     Slide { channel: u8, value: f32 },
+    /// A controller update, normalized to 0..1.
+    ControlChange { channel: u8, number: u8, value: f32 },
+    ProgramChange { channel: u8, number: u8 },
 }
 
 /// A note from the on-screen keys.
@@ -240,6 +273,9 @@ pub struct Pending {
     pub hold: Option<bool>,
     pub mode: Option<Mode>,
     pub cursor: Option<usize>,
+    /// `Some(None)` clears a setting. `None` means there is no new command.
+    pub restart_midi: Option<Option<MidiRestart>>,
+    pub learn_restart: Option<Option<u32>>,
     pub speech_cursor: Option<usize>,
     /// say the next line (the Speak button)
     pub speak_next: bool,
@@ -359,6 +395,7 @@ pub struct Shared {
     pub note: AtomicI32,
     /// bumped by every press, so the editor can tell a new note from the same pitch held
     pub note_serial: AtomicU32,
+    pub learned_restart: Mutex<Option<LearnedRestart>>,
     pub speech: Mutex<SpeechDoc>,
     generations: AtomicU32,
     /// the line a note says next
@@ -530,6 +567,7 @@ impl Shared {
         scope.clear();
         scope.reserve_exact(SCOPE_SAMPLES);
         drop(scope);
+        *self.learned_restart.lock().unwrap_or_else(|e| e.into_inner()) = None;
         self.sample_rate.store(sample_rate.to_bits(), Ordering::Relaxed);
         self.faulted.store(false, Ordering::Relaxed);
         self.revision.fetch_add(1, Ordering::Relaxed);
@@ -582,6 +620,13 @@ pub struct Core {
     host_keys: u128,
     ui_keys: u128,
     start_syllable: usize,
+    restart_midi: Option<MidiRestart>,
+    learn_restart: Option<u32>,
+    learned_restart: Option<LearnedRestart>,
+    /// Which of CC 64–69 are down on each channel.
+    restart_switches: [u8; 16],
+    /// For each pitch, the channels whose note-on was consumed by Quick Restart.
+    restart_note_offs: [u16; 128],
     transport: Transport,
     tele: VoiceTelemetry,
     block: Vec<f64>,
@@ -674,6 +719,11 @@ impl Core {
             host_keys: 0,
             ui_keys: 0,
             start_syllable: settings.start_syllable,
+            restart_midi: if settings.restart_shortcut_enabled { settings.restart_midi.filter(|midi| midi.valid()) } else { None },
+            learn_restart: None,
+            learned_restart: None,
+            restart_switches: [0; 16],
+            restart_note_offs: [0; 128],
             transport: Transport::default(),
             tele,
             block,
@@ -907,6 +957,7 @@ impl Core {
         self.play_keys.clear();
         self.host_keys = 0;
         self.ui_keys = 0;
+        self.restart_note_offs.fill(0);
         if self.mode == Mode::Speak {
             self.stop_speaking();
         }
@@ -1120,6 +1171,13 @@ impl Core {
                 self.start_syllable = self.singer.cursor();
             }
         }
+        if let Some(midi) = p.restart_midi.take() {
+            self.restart_midi = midi;
+        }
+        if let Some(id) = p.learn_restart.take() {
+            self.learn_restart = id;
+            self.learned_restart = None;
+        }
         if let Some(i) = p.speech_cursor.take() {
             self.speech_cursor = i.min(self.speech.len().saturating_sub(1));
             if !self.transport.playing {
@@ -1233,12 +1291,64 @@ impl Core {
         self.follow_transport(transport, shared);
     }
 
+    /// The same press rules as Web MIDI for notes, switches and program changes.
+    fn restart_press(&mut self, event: Event) -> Option<MidiRestart> {
+        let (kind, channel, number) = match event {
+            Event::NoteOn { midi, velocity, channel } if velocity > 0.0 => (MidiRestartKind::Note, channel, midi),
+            Event::Slide { channel, value } if value > 0.0 => (MidiRestartKind::Cc, channel, 74),
+            Event::ControlChange { channel, number, value } if number < 120 => {
+                if (64..=69).contains(&number) {
+                    let switches = &mut self.restart_switches[(channel & 15) as usize];
+                    let bit = 1u8 << (number - 64);
+                    if value < 0.5 {
+                        *switches &= !bit;
+                        return None;
+                    }
+                    if *switches & bit != 0 {
+                        return None;
+                    }
+                    *switches |= bit;
+                } else if value <= 0.0 {
+                    return None;
+                }
+                (MidiRestartKind::Cc, channel, number)
+            }
+            Event::ProgramChange { channel, number } => (MidiRestartKind::Program, channel, number),
+            _ => return None,
+        };
+        Some(MidiRestart { kind, channel: channel & 15, number: number & 127 })
+    }
+
+    fn handle_restart(&mut self, input: MidiRestart) -> bool {
+        match self.learn_restart.take() {
+            Some(id) => self.learned_restart = Some(LearnedRestart { id, midi: input }),
+            None if self.restart_midi == Some(input) => self.singer.set_cursor(0),
+            None => return false,
+        }
+        if input.kind == MidiRestartKind::Note {
+            let pitch = input.number as usize;
+            let held_on_channel = self.host_keys & (1u128 << pitch) != 0 && self.note_channel[pitch] == input.channel;
+            // A consumed note-off belongs to the shortcut. A note held on its channel before
+            // mapping still needs its ordinary release.
+            if !held_on_channel {
+                self.restart_note_offs[pitch] |= 1u16 << input.channel;
+            }
+        }
+        true
+    }
+
     /// A host event. Render up to its sample first.
     pub fn event(&mut self, ev: Event) {
+        if let Some(midi) = self.restart_press(ev)
+            && self.mode == Mode::Sing
+            && self.handle_restart(midi) {
+            return;
+        }
         match ev {
             Event::NoteOn { midi, velocity, channel } => {
                 let midi = midi & 127;
                 let bit = 1u128 << midi;
+                self.restart_note_offs[midi as usize] &= !(1u16 << (channel & 15));
                 if self.mode == Mode::Beatbox {
                     self.note_started(midi, channel & 15);
                     self.beat_key(Owner::Host, midi, velocity, true);
@@ -1252,8 +1362,14 @@ impl Core {
                 }
                 self.follow_expression();
             }
-            Event::NoteOff { midi } => {
+            Event::NoteOff { midi, channel } => {
                 let midi = midi & 127;
+                let releases = &mut self.restart_note_offs[midi as usize];
+                let channel_bit = 1u16 << (channel & 15);
+                if *releases & channel_bit != 0 {
+                    *releases &= !channel_bit;
+                    return;
+                }
                 let bit = 1u128 << midi;
                 if self.mode == Mode::Beatbox {
                     self.beat_key(Owner::Host, midi, 0.0, false);
@@ -1267,7 +1383,10 @@ impl Core {
                 self.follow_expression();
             }
             // not a controller reset: the wheel stays where it is
-            Event::AllOff => self.stop_notes(),
+            Event::AllOff => {
+                self.restart_switches.fill(0);
+                self.stop_notes();
+            }
             Event::Bend { channel, value } => {
                 self.bend[(channel & 15) as usize] = value;
                 self.last_bend = value;
@@ -1295,6 +1414,7 @@ impl Core {
                     self.glide_expression();
                 }
             }
+            Event::ControlChange { .. } | Event::ProgramChange { .. } => {}
         }
     }
 
@@ -1322,6 +1442,10 @@ impl Core {
 
     /// End of a block of `samples`: tell the editor where things are.
     pub fn end_block(&mut self, samples: usize, shared: &Shared) {
+        if self.learned_restart.is_some()
+            && let Ok(mut learned) = shared.learned_restart.try_lock() {
+            *learned = self.learned_restart.take();
+        }
         shared.cursor.store(self.singer.cursor() as i32, Ordering::Relaxed);
         shared.sung.store(self.singer.sung().map_or(-1, |i| i as i32), Ordering::Relaxed);
         let note = match self.mode {

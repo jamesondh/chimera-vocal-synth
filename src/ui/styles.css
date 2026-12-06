@@ -2170,6 +2170,94 @@ input[type="range"]::-moz-range-thumb {
   min-height: 0;
 }
 
+.lyrics-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 5px;
+}
+
+.lyrics-toolbar .menu,
+.lyrics-toolbar > .lyrics-restart-icon,
+.quick-restart-trigger {
+  box-sizing: border-box;
+  height: 32px;
+}
+
+.lyrics-toolbar .menu select {
+  box-sizing: border-box;
+  height: 30px;
+}
+
+.lyrics-restart-icon {
+  display: grid;
+  place-items: center;
+}
+
+.lyrics-toolbar > .lyrics-restart-icon {
+  width: 32px;
+  padding: 0;
+}
+
+.quick-restart {
+  position: relative;
+}
+
+.quick-restart-trigger {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  list-style: none;
+  white-space: nowrap;
+}
+
+.quick-restart-trigger::-webkit-details-marker {
+  display: none;
+}
+
+.quick-restart-trigger::after {
+  content: "";
+  width: 5px;
+  height: 5px;
+  border-inline-end: 1px solid currentColor;
+  border-bottom: 1px solid currentColor;
+  transform: rotate(45deg) translateY(-2px);
+}
+
+.quick-restart-status {
+  min-width: 9ch;
+  text-align: center;
+}
+
+.quick-restart-status.assigned {
+  color: var(--green);
+}
+
+.quick-restart-menu {
+  position: absolute;
+  z-index: 30;
+  top: calc(100% + 5px);
+  inset-inline-end: 0;
+  box-sizing: border-box;
+  width: min(270px, calc(100vw - 48px));
+  padding: 10px;
+  border: 1px solid var(--line-strong);
+  background: #000;
+}
+
+.quick-restart-menu p {
+  margin: 0 0 8px;
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.quick-restart-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
 /* a row per line of the song (up to four) */
 .lyrics textarea {
   height: auto;
