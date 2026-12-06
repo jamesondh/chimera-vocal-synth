@@ -4,6 +4,7 @@
  * Usage: bun tools/e2e.ts [url] [outdir]
  */
 import { chromium, type Page } from "playwright-core";
+import assert from "node:assert/strict";
 import { mkdirSync } from "node:fs";
 
 const url = process.argv[2] ?? "http://127.0.0.1:5318/";
@@ -149,12 +150,12 @@ async function run(viewport: { width: number; height: number }, tag: string) {
   await tr(".right-speak").click();
   await page.getByRole("radio", { name: "Sing" }).click();
   await page.waitForTimeout(200);
-  const inSing = await tr(".s-lyrics").getAttribute("aria-pressed");
+  const inSing = await page.getByRole("combobox", { name: "Lyrics language" }).inputValue();
   await page.getByRole("radio", { name: "Speak" }).click();
   await page.waitForTimeout(200);
   const speakAgain = { chip: await tr(".right-speak").getAttribute("aria-pressed"), box: await sayBox.inputValue() };
   logs.push(`[${tag}] language: TR in Speak, in Sing ${inSing}; Speak again ${JSON.stringify(speakAgain)}`);
-  if (inSing !== "true" || speakAgain.chip !== "true" || speakAgain.box !== "Merhaba, nasılsın?") errors.push(`[${tag}] Speak and Sing don't share the language (Sing ${inSing}, Speak again ${JSON.stringify(speakAgain)})`);
+  if (inSing !== "tr" || speakAgain.chip !== "true" || speakAgain.box !== "Merhaba, nasılsın?") errors.push(`[${tag}] Speak and Sing don't share the language (Sing ${inSing}, Speak again ${JSON.stringify(speakAgain)})`);
   await page.locator(".right-speak").getByRole("button", { name: "English" }).click();
   // sing mode: a key sings the marked syllable and moves the cursor; legato; a demo song
   await page.getByRole("radio", { name: "Sing" }).click();
@@ -339,6 +340,287 @@ async function run(viewport: { width: number; height: number }, tag: string) {
   logs.push(`[first-key] sing before start: rms ${level.toFixed(4)}`);
   if (!(level > 0.01)) errors.push(`[first-key] the first sung key, pressed before audio started, made no sound (${level})`);
   await page.close();
+}
+
+// Web MIDI restart uses the real browser UI and the same message path as a connected controller.
+{
+  type MidiTestWindow = { sendTestMidi: (bytes: number[]) => void; setTestMidiConnected: (connected: boolean) => void };
+  const page = await browser.newPage({ viewport: { width: 1440, height: 980 } });
+  page.on("pageerror", (e) => errors.push(`[midi-restart] pageerror: ${e.message}`));
+  await page.addInitScript(() => {
+    const input = {
+      id: "midi-test", name: "Test controller", state: "connected",
+      onmidimessage: null as ((event: { data: Uint8Array }) => void) | null,
+    };
+    const access = { inputs: new Map([[input.id, input]]), onstatechange: null as (() => void) | null };
+    Object.defineProperty(navigator, "requestMIDIAccess", { value: async () => access });
+    const testMidi = window as unknown as MidiTestWindow;
+    testMidi.sendTestMidi = (data) => input.onmidimessage?.({ data: Uint8Array.from(data) });
+    testMidi.setTestMidiConnected = (connected) => {
+      input.state = connected ? "connected" : "disconnected";
+      access.onstatechange?.();
+    };
+  });
+  const send = (...bytes: number[]) => page.evaluate((data) => (window as unknown as MidiTestWindow).sendTestMidi(data), bytes);
+  const heldNotes = () => page.locator(".s-keys .key.down").evaluateAll((keys) => keys.map((key) => key.getAttribute("aria-label")));
+  const nextSyllable = (text: string) => page.waitForFunction((word) => document.querySelector(".s-lyrics .syl.next")?.textContent === word, text);
+  const menu = page.locator(".quick-restart");
+  const summary = menu.locator("summary");
+  const status = (name: string) => summary.getByText(name, { exact: true }).waitFor();
+  const button = (name: string) => menu.getByRole("button", { name, exact: true });
+  const toolbarBounds = () => page.locator(".lyrics-toolbar .menu, .quick-restart-trigger, .lyrics-toolbar .lyrics-restart-icon").evaluateAll(
+    (controls) => controls.map((control) => {
+      const { x, y, width, height } = control.getBoundingClientRect();
+      return [x + scrollX, y + scrollY, width, height];
+    }),
+  );
+  try {
+    await page.goto(url, { waitUntil: "networkidle" });
+    if (await page.getByRole("combobox", { name: "Lyrics language" }).inputValue() !== "en") {
+      errors.push("[quick-restart] English wasn't the initial lyrics language");
+    }
+    await page.getByRole("textbox", { name: "Lyrics to sing" }).fill("one two " + "three ".repeat(96));
+    const beforeOpen = await toolbarBounds();
+    await summary.press("Space");
+    await menu.getByText(/Click Map MIDI to set a button that resets lyrics while you play/).waitFor();
+    const afterOpen = await toolbarBounds();
+    if (JSON.stringify(beforeOpen) !== JSON.stringify(afterOpen) || new Set(afterOpen.map((box) => box[3])).size !== 1) {
+      errors.push("[quick-restart] toolbar controls shifted or had mismatched heights");
+    }
+    await button("Map MIDI").click();
+    await menu.getByText("Press the pad or button you want to use.").waitFor();
+    await page.waitForSelector(".load");
+    await send(0x99, 50, 100);
+    await send(0x89, 50, 0);
+    await status("Assigned");
+    await nextSyllable("one");
+
+    await send(0x90, 60, 100);
+    await nextSyllable("two");
+    await send(0x99, 50, 100);
+    await nextSyllable("one");
+    if ((await heldNotes()).join() !== "Note 60") errors.push("[midi-restart] the mapped pad changed the sounding keys");
+    await send(0x89, 50, 0);
+    await send(0x80, 60, 0);
+
+    await button("Turn off").click();
+    await status("Off");
+    await menu.getByText("Turn on to use your saved key or button.").waitFor();
+    await page.reload({ waitUntil: "networkidle" });
+    await status("Off");
+    await summary.click();
+    if (await button("Reset New Button").count() || await button("Turn on").count()) {
+      errors.push("[midi-restart] mapping actions appeared before MIDI connected");
+    }
+    await button("Connect MIDI").click();
+    await button("Turn on").click();
+    await status("Assigned");
+    await page.reload({ waitUntil: "networkidle" });
+    await status("Assigned");
+    await summary.click();
+    await button("Connect MIDI").click();
+    await button("Reset New Button").waitFor();
+    await page.evaluate(() => (window as unknown as MidiTestWindow).setTestMidiConnected(false));
+    await menu.getByText(/Plug in your MIDI controller/).waitFor();
+    if (await button("Reset New Button").count() || await button("Turn off").count()) {
+      errors.push("[midi-restart] mapping actions appeared without a controller");
+    }
+    await page.evaluate(() => (window as unknown as MidiTestWindow).setTestMidiConnected(true));
+    await button("Reset New Button").click();
+    await button("Map MIDI").click();
+    await status("Listening");
+    await button("Cancel").press("Escape");
+    if (await menu.getAttribute("open") !== null) errors.push("[midi-restart] Escape left the dropdown open");
+    await status("Assigned");
+
+    await page.getByRole("button", { name: "MIDI: Test controller", exact: true }).waitFor();
+    await page.waitForSelector(".load");
+    await send(0x90, 62, 100);
+    await send(0x80, 62, 0);
+    await nextSyllable("two");
+    await send(0x99, 50, 100);
+    await send(0x89, 50, 0);
+    await nextSyllable("one");
+    await send(0x90, 64, 100);
+    await send(0x80, 64, 0);
+    await nextSyllable("two");
+    await page.getByRole("button", { name: "Restart lyrics", exact: true }).click();
+    await nextSyllable("one");
+
+    await summary.click();
+    await button("Reset New Button").click();
+    await button("Map keyboard").click();
+    await menu.getByText("Press the keyboard key you want to use.").waitFor();
+    await page.keyboard.press("Tab");
+    await status("Listening");
+    await page.keyboard.press("d");
+    await status("Assigned");
+    await page.reload({ waitUntil: "networkidle" });
+    await status("Assigned");
+    await page.locator(".s-lyrics .syl").nth(1).click();
+    await nextSyllable("two");
+    await summary.click();
+    await button("Reset New Button").click();
+    await button("Map keyboard").click();
+    await page.keyboard.press("Escape");
+    if (await menu.getAttribute("open") !== null) errors.push("[quick-restart] Escape left keyboard learning open");
+    await page.keyboard.down("d");
+    await nextSyllable("one");
+    if ((await heldNotes()).length) errors.push("[quick-restart] the assigned keyboard key sounded");
+    await page.keyboard.up("d");
+    const lyrics = page.getByRole("textbox", { name: "Lyrics to sing" });
+    const previousLyrics = await lyrics.inputValue();
+    await lyrics.press("End");
+    await lyrics.press("d");
+    if ((await lyrics.inputValue()).length !== previousLyrics.length + 1) {
+      errors.push("[quick-restart] typing the shortcut key in the lyrics field was blocked");
+    }
+    logs.push("[quick-restart] mapped silent MIDI and computer keys, restored the saved mapping, and verified fixed toolbar positions");
+  } finally {
+    await page.close();
+  }
+}
+
+// Long lyrics wrap and scroll inside the editor and the syllable list, even on a phone (#197).
+{
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  try {
+    await page.goto(url, { waitUntil: "networkidle" });
+    const editor = page.getByRole("textbox", { name: "Lyrics to sing" });
+    const list = page.locator(".s-lyrics .syllables");
+    const editorHeight = () => editor.evaluate((element) => element.getBoundingClientRect().height);
+    await editor.fill("Gray sky");
+    const short = await editorHeight();
+    await editor.fill("We carry lamps along a narrow path beside the river where there is room to hear the quiet night wind and see the stars.");
+    assert.ok(await editorHeight() > short, "a single wrapped line should grow the lyrics field");
+    const song = (lines: number) => Array(lines).fill("We carry lamps beside the river.").join("\n");
+    await editor.fill(song(12));
+    const capped = await editorHeight();
+    const keysTop = () => page.locator(".s-keys").evaluate((keys) => keys.getBoundingClientRect().top + scrollY);
+    const keysAtTwelveLines = await keysTop();
+    await editor.fill(song(72));
+    assert.equal(await editorHeight(), capped, "a full song should stay within the same height cap");
+    assert.equal(await keysTop(), keysAtTwelveLines, "adding lines past the cap should not push the keys down");
+    assert.ok(await editor.evaluate((element) => element.scrollHeight > element.clientHeight), "all text should remain scrollable");
+
+    const quickRestart = page.locator(".quick-restart");
+    await quickRestart.locator("summary").click();
+    await quickRestart.getByRole("button", { name: "Map keyboard" }).click();
+    await page.keyboard.press("r");
+    await quickRestart.locator("summary").getByText("Assigned").waitFor();
+    await page.keyboard.press("Escape");
+    await list.locator(".syl").last().click();
+    assert.ok(await list.evaluate((element) => element.scrollTop > 0), "later syllables should be reachable by scrolling");
+    const pageTop = await page.evaluate(() => scrollY);
+    await page.keyboard.press("r");
+    await page.waitForFunction(() => document.querySelector(".s-lyrics .syllables")?.scrollTop === 0);
+    assert.equal(await page.evaluate(() => scrollY), pageTop, "following the restart should scroll only the syllable list");
+    await editor.fill("Gray sky");
+    assert.equal(await editorHeight(), short, "clearing a long song should shrink the field again");
+    logs.push("[sing-lyrics] wrapped, capped and shrank the editor at 390 px; restarting scrolled only the syllables");
+  } finally {
+    await page.close();
+  }
+}
+
+// The LRCLIB seam is mocked here so CI never sends search traffic or depends on live results.
+{
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  const queries: string[] = [];
+  let finishSlowSearch: (() => void) | undefined;
+  const lyrics = "We left a light\nAcross the bay";
+  const track = { id: 1, trackName: "Lanterns at Dawn", artistName: "Bell & Reed", duration: 163 };
+  const matches = [
+    { ...track, albumName: "First Recordings", plainLyrics: "A different version" },
+    { ...track, id: 2, albumName: "Signal Sessions", syncedLyrics: "[00:02.00]We left a light\n[00:06.02]Across the bay" },
+  ];
+  await page.route((target) => target.origin === "https://lrclib.net" && target.pathname === "/api/search", async (route) => {
+    const headers = { "access-control-allow-origin": "*", "access-control-allow-headers": "lrclib-client", "access-control-expose-headers": "retry-after" };
+    if (route.request().method() === "OPTIONS") return route.fulfill({ status: 204, headers });
+    const query = new URL(route.request().url()).searchParams.get("q") ?? "";
+    queries.push(query);
+    if (query === "Busy") return route.fulfill({ status: 429, headers: { ...headers, "retry-after": "60" }, body: "Busy" });
+    if (query === "Failed") return route.fulfill({ status: 500, headers, body: "Unavailable" });
+    if (query === "Slow") {
+      await new Promise<void>((resolve) => { finishSlowSearch = resolve; });
+      return route.fulfill({ headers, json: matches }).catch(() => {}); // the dialog can abort this request
+    }
+    return route.fulfill({ headers, json: query === "Lanterns & Bell" ? matches : [] });
+  });
+  try {
+    await page.goto(url, { waitUntil: "networkidle" });
+    const editor = page.getByRole("textbox", { name: "Lyrics to sing" });
+    await editor.fill("Keep these words");
+    const open = page.getByRole("button", { name: "Find lyrics" });
+    const dialog = page.getByRole("dialog", { name: "Find lyrics" });
+    const input = dialog.getByRole("textbox", { name: "Song title or artist" });
+    const search = async (query: string) => {
+      await input.fill(query);
+      await input.press("Enter");
+    };
+    await open.click();
+    await input.fill("Lanterns & Bell");
+    assert.deepEqual(queries, [], "typing should not submit search queries");
+    await input.press("Enter");
+    await dialog.getByText("2 matches").waitFor();
+    assert.equal(await editor.inputValue(), "Keep these words");
+    await input.press("Escape");
+    await dialog.waitFor({ state: "hidden" });
+    assert.equal(await editor.inputValue(), "Keep these words");
+    assert.equal(await open.evaluate((button) => document.activeElement === button), true, "closing should return focus to Find lyrics");
+
+    const quickRestart = page.locator(".quick-restart");
+    await quickRestart.locator("summary").click();
+    await quickRestart.getByRole("button", { name: "Map keyboard" }).click();
+    await page.keyboard.press("r");
+    await quickRestart.locator("summary").getByText("Assigned").waitFor();
+    await page.keyboard.press("Escape");
+    await page.locator(".s-lyrics .syl").nth(1).click();
+    const next = page.locator(".s-lyrics .syl.next");
+    const beforeSearch = await next.textContent();
+    await open.click();
+    await input.fill("Slow");
+    const pending = page.waitForRequest((request) => request.method() === "GET" && request.url() === "https://lrclib.net/api/search?q=Slow");
+    const searchButton = dialog.getByRole("button", { name: "Search", exact: true });
+    await searchButton.click();
+    await pending;
+    assert.ok(await searchButton.evaluate((button) => document.activeElement === button), "a pending search should keep keyboard focus in the dialog");
+    await page.keyboard.press("r");
+    assert.equal(await next.textContent(), beforeSearch, "the restart shortcut must stay inactive in the dialog");
+    await page.keyboard.down("d");
+    assert.equal(await page.locator(".s-keys .key.down").count(), 0, "the piano must stay inactive in the dialog");
+    await page.keyboard.up("d");
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "hidden" });
+    finishSlowSearch?.();
+
+    await open.click();
+    await search("Failed");
+    await dialog.getByText(/Lyrics search is unavailable/).waitFor();
+    await search("No results");
+    await dialog.getByText(/No lyrics found/).waitFor();
+    await search("  Lanterns & Bell  ");
+    await dialog.getByRole("listitem").filter({ hasText: "Signal Sessions" }).getByRole("button", { name: "Import" }).click();
+    await dialog.waitFor({ state: "hidden" });
+    assert.equal(await editor.inputValue(), lyrics);
+    assert.equal(await next.textContent(), "We");
+    await page.reload({ waitUntil: "networkidle" });
+    assert.equal(await editor.inputValue(), lyrics, "import should use the regular lyrics persistence path");
+
+    await open.click();
+    await search("Busy");
+    await dialog.getByText(/LRCLIB is busy/).waitFor();
+    await dialog.getByRole("button", { name: "Close" }).click();
+    await open.click();
+    await search("Abide by Retry-After");
+    await dialog.getByText(/LRCLIB is busy/).waitFor();
+    assert.deepEqual(queries, ["Lanterns & Bell", "Slow", "Failed", "No results", "Lanterns & Bell", "Busy"]);
+    assert.equal(await editor.inputValue(), lyrics);
+    logs.push("[sing-lyrics] searched and imported by album, kept lyrics on cancel or error, and honored the retry window");
+  } finally {
+    finishSlowSearch?.();
+    await page.close();
+  }
 }
 
 // an arrow key moves every encoder, on every page of Sing and Beatbox: on one whose value is

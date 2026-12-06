@@ -1,4 +1,5 @@
 import type { Lang } from "../../wasm/engine.ts";
+import { Menu } from "./Controls.tsx";
 import { Chip } from "./Screen.tsx";
 
 const LANGS: { value: Lang; label: string; name: string }[] = [
@@ -6,6 +7,12 @@ const LANGS: { value: Lang; label: string; name: string }[] = [
   { value: "tr", label: "TR", name: "Turkish" },
   { value: "fi", label: "FI", name: "Finnish" },
 ];
+
+const LANGUAGE_OPTIONS = LANGS.map(({ value, name }) => ({ value, label: name }));
+
+export function LyricsLanguageMenu(props: { value: Lang; onChange: (lang: Lang) => void }) {
+  return <Menu label="Lyrics language" value={props.value} options={LANGUAGE_OPTIONS} onChange={props.onChange} />;
+}
 
 /** The language typed words are read in: language chips for a screen's tools. `off` lights none (IPA input). */
 export function LangPick(props: { value: Lang; onChange: (l: Lang) => void; off?: boolean }) {
