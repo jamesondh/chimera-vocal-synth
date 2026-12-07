@@ -617,7 +617,7 @@ impl FrontEnd for Finnish {
     }
 }
 
-/// Across word boundaries (`Revontulet leiskuvat`): give a Finnish dental `l̪` onset enough room
+/// Across word boundaries (`Revontulet leiskuvat`): give a Finnish `l̪` onset enough room
 /// after a voiceless stop coda (`p / t̪ / k`) so the stop's release tail doesn't mask it.
 /// Scoped strictly to `l̪` so mixed-script words (e.g. Cyrillic `кот лес`) keep their own timing.
 pub(crate) fn adjust_boundaries(out: &mut [Syllable]) {
