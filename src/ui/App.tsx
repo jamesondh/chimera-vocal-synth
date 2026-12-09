@@ -137,7 +137,7 @@ function BodyControl() {
   const source = useStore((s) => s.source);
   const vibrato = useSing((s) => s.vibrato);
   // in the plugin the chips are the body alone
-  const lit = inPlugin ? presetOf(body) : voiceGroupOf(body, voiceChoiceOf(body, register, source, vibrato));
+  const lit = inPlugin ? presetOf(body) : voiceGroupOf(body, voiceChoiceOf(body, register, source, vibrato), register);
   return (
     <div className="body-control">
       <div className="body-row">
@@ -171,7 +171,7 @@ function VoiceRow() {
   const now = voiceChoiceOf(body, register, source, vibrato);
   const options: { value: VoiceChoice | "custom"; label: string; disabled?: boolean }[] = [
     { value: "default", label: "Default voice" },
-    ...voicesFor(body, now).map((p) => ({ value: p.id, label: p.label })),
+    ...voicesFor(body, now, register).map((p) => ({ value: p.id, label: p.label })),
   ];
   if (now === null) options.push({ value: "custom", label: "Custom", disabled: true });
   const note = now === null ? CUSTOM_NOTE : now === "default" ? DEFAULT_NOTE : VOICE_PRESETS.find((p) => p.id === now)!.note;

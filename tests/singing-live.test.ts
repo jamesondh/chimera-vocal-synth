@@ -594,14 +594,26 @@ describe("voice presets (#184)", () => {
     const { PRESETS } = await import("../src/ui/body.ts");
     const st = () => useStore.getState();
     const now = () => voiceChoiceOf(st().body, st().register, st().source, useSing.getState().vibrato);
-    const listed = () => voicesFor(st().body, now()).map((p) => p.id);
+    const listed = () => voicesFor(st().body, now(), st().register).map((p) => p.id);
 
     chooseBody("male");
     chooseVoice("default");
     expect(listed()).toEqual(["male1"]);
     chooseVoice("male1");
-    expect(voiceGroupOf(st().body, now())).toBe("male"); // on a female body
+    expect(voiceGroupOf(st().body, now(), st().register)).toBe("male"); // on a female body
     expect(listed()).toEqual(["male1"]);
+    // a knob turned on Male 1 keeps the Male chip lit and its voices listed
+    st().setSource({ breathiness: 0.3 });
+    expect(now()).toBeNull();
+    expect(voiceGroupOf(st().body, now(), st().register)).toBe("male");
+    expect(listed()).toEqual(["male1"]);
+    // and the Male chip's Default voice is the male body, not Male 1's female one (review on #185)
+    chooseVoice("default");
+    expect(st().body).toEqual(PRESETS.male);
+    expect(st().register).toBeNull();
+    expect(now()).toBe("default");
+    expect(voiceGroupOf(st().body, now(), st().register)).toBe("male");
+    chooseVoice("male1");
 
     // to Female: her default voice, and her voices listed
     chooseBody("female");

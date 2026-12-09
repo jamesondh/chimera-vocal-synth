@@ -110,16 +110,17 @@ export function voiceChoiceOf(body: BodyMix, register: BodyName | null, source: 
 }
 
 /**
- * The body chip that is lit: a preset's group (Male 1 lights Male), else the body when it is
- * exactly one of the three (a blend from the triangle lights none).
+ * The body chip that is lit: a preset's group (Male 1 lights Male), else the register a preset
+ * left (Male 1 with a knob turned is still a male voice), else the body when it is exactly one of
+ * the three (a blend from the triangle lights none).
  */
-export function voiceGroupOf(body: BodyMix, choice: VoiceChoice | null): BodyName | null {
-  return VOICE_PRESETS.find((p) => p.id === choice)?.group ?? presetOf(body);
+export function voiceGroupOf(body: BodyMix, choice: VoiceChoice | null, register: BodyName | null = null): BodyName | null {
+  return VOICE_PRESETS.find((p) => p.id === choice)?.group ?? register ?? presetOf(body);
 }
 
 /** The voices the menu lists: the lit chip's (a blend's nearest body's). */
-export function voicesFor(body: BodyMix, choice: VoiceChoice | null): VoicePreset[] {
-  const group = voiceGroupOf(body, choice) ?? nearestBody(body);
+export function voicesFor(body: BodyMix, choice: VoiceChoice | null, register: BodyName | null = null): VoicePreset[] {
+  const group = voiceGroupOf(body, choice, register) ?? nearestBody(body);
   return VOICE_PRESETS.filter((p) => p.group === group);
 }
 
@@ -137,12 +138,13 @@ export function chooseBody(name: BodyName): void {
 /**
  * Pick a voice: a preset sets its body, register, tone and vibrato (rebuilding the voice only if
  * the body or register changes); "default" puts the tone and vibrato back on the body chosen,
- * at its own tract length and register.
+ * at its own tract length and register. Under a register a preset left (Male 1 sings on a female
+ * body), the body chosen is that register's: the Male chip's Default voice is the male body.
  */
 export function chooseVoice(id: VoiceChoice): void {
   const p = VOICE_PRESETS.find((v) => v.id === id);
   const st = useStore.getState();
-  const body = p ? p.body : { female: st.body.female, child: st.body.child };
+  const body = p ? p.body : st.register ? PRESETS[st.register] : { female: st.body.female, child: st.body.child };
   const register = p?.register ?? null;
   if (!sameBody(st.body, body) || st.register !== register) st.setBody(body, register);
   useStore.getState().setSource(p ? p.tone : DEFAULT_TONE);
