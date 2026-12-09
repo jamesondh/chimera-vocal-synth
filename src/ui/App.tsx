@@ -23,7 +23,7 @@ import { BodyPad } from "./components/BodyPad.tsx";
 import { ResizeGrip } from "./components/ResizeGrip.tsx";
 import { presetOf, PRESETS } from "./body.ts";
 import { useSing } from "./singing.ts";
-import { chooseVoice, VOICE_PRESETS, voiceChoiceOf, type VoiceChoice } from "./voices.ts";
+import { chooseBody, chooseVoice, CUSTOM_NOTE, DEFAULT_NOTE, VOICE_PRESETS, voiceChoiceOf, voiceGroupOf, voicesFor, type VoiceChoice } from "./voices.ts";
 
 // three.js only loads when the 3D view is first shown
 const AnatomyView3D = lazy(() => import("./components/AnatomyView3D.tsx").then((m) => ({ default: m.AnatomyView3D })));
@@ -126,40 +126,61 @@ function ViewToggles() {
   );
 }
 
-/** The body, in the head's header: three presets and the triangle between them, and the voice. */
+/**
+ * The body, in the head's header: three presets and the triangle between them; below them, the
+ * voice (web app only for now: the plugin keeps the body alone).
+ */
 function BodyControl() {
   const body = useStore((s) => s.body);
   const setBody = useStore((s) => s.setBody);
+  const register = useStore((s) => s.register);
+  const source = useStore((s) => s.source);
+  const vibrato = useSing((s) => s.vibrato);
+  // in the plugin the chips are the body alone
+  const lit = inPlugin ? presetOf(body) : voiceGroupOf(body, voiceChoiceOf(body, register, source, vibrato));
   return (
     <div className="body-control">
-      <VoiceMenu />
-      <Segmented<BodyName>
-        label="Body"
-        value={presetOf(body)}
-        onChange={(b) => setBody(PRESETS[b])}
-        options={[
-          { value: "male", label: "Male" },
-          { value: "female", label: "Female" },
-          { value: "child", label: "Child" },
-        ]}
-      />
-      <BodyPad />
+      <div className="body-row">
+        <Segmented<BodyName>
+          label="Body"
+          value={lit}
+          onChange={inPlugin ? (b) => setBody(PRESETS[b]) : chooseBody}
+          options={[
+            { value: "male", label: "Male" },
+            { value: "female", label: "Female" },
+            { value: "child", label: "Child" },
+          ]}
+        />
+        <BodyPad />
+      </div>
+      {!inPlugin && <VoiceRow />}
     </div>
   );
 }
 
-/** The voice presets (#184): a body and its tone in one choice. Edited by hand, it says Custom. */
-function VoiceMenu() {
+/**
+ * The voice presets (#184): a body and its tone in one choice, with a line saying what the choice
+ * is made of. It lists the lit chip's voices. Changed by hand (a tone control, the body), it says
+ * Custom.
+ */
+function VoiceRow() {
   const body = useStore((s) => s.body);
+  const register = useStore((s) => s.register);
   const source = useStore((s) => s.source);
   const vibrato = useSing((s) => s.vibrato);
-  const now = voiceChoiceOf(body, source, vibrato);
+  const now = voiceChoiceOf(body, register, source, vibrato);
   const options: { value: VoiceChoice | "custom"; label: string; disabled?: boolean }[] = [
     { value: "default", label: "Default voice" },
-    ...VOICE_PRESETS.map((p) => ({ value: p.id, label: p.label })),
+    ...voicesFor(body, now).map((p) => ({ value: p.id, label: p.label })),
   ];
   if (now === null) options.push({ value: "custom", label: "Custom", disabled: true });
-  return <Menu label="Voice" value={now ?? "custom"} options={options} onChange={(v) => v !== "custom" && chooseVoice(v)} />;
+  const note = now === null ? CUSTOM_NOTE : now === "default" ? DEFAULT_NOTE : VOICE_PRESETS.find((p) => p.id === now)!.note;
+  return (
+    <div className="voice-row">
+      <Menu label="Voice" value={now ?? "custom"} options={options} onChange={(v) => v !== "custom" && chooseVoice(v)} />
+      <span className="voice-note">{note}</span>
+    </div>
+  );
 }
 
 /** The tall left screen: the face (or the creature) with its overlays. No title: it shows itself. */
