@@ -305,3 +305,79 @@ fn labial_nasal_and_gn_assimilation() {
     let sung_mag = lyrics_to_syllables("magneetti");
     assert_eq!(sung_mag[0].coda.last().map(|s| s.ipa.as_str()), Some("ŋ"));
 }
+
+#[test]
+fn finnish_lateral_is_apical_hollowed_fast_and_coarticulating() {
+    use chimera::anatomy::human::{ArticKey, BODY_MALE, HumanArtic, NEUTRAL};
+    use chimera::phonetics::durations::inherent_ms;
+    use chimera::voice::human_airway::HumanAirway;
+
+    let body = BodyMix::from("male");
+    let fi_l = phoneme("l̪", body).expect("Finnish l̪");
+    assert_eq!(fi_l.place, "alveolar");
+    assert!(fi_l.dominant.contains(&ArticKey::Dorsum));
+    assert_eq!(fi_l.targets.get(ArticKey::Dorsum), Some(1.0));
+    assert_eq!(fi_l.targets.get(ArticKey::TbX), None, "TbX must stay free to coarticulate with front and back vowels");
+    assert_eq!(fi_l.targets.get(ArticKey::LipProt), None, "lips must stay free");
+    assert_eq!(inherent_ms("l̪"), Some((50.0, 32.0)));
+
+    // English /l/ is untouched
+    let en_l = phoneme("l", body).expect("English l");
+    assert_eq!(en_l.targets.get(ArticKey::Dorsum), None);
+    assert_eq!(inherent_ms("l"), Some((80.0, 40.0)));
+
+    // Single vs geminate /l/ timing in Speak: nimble ~50 ms single vs >100 ms geminate
+    let l_dur = |text: &str| {
+        let inputs: Vec<_> = to_phrases(text)
+            .into_iter()
+            .map(|p| chimera::phonetics::planner::PhraseInput { segments: p.segments, intonation: Some(p.intonation), pause: Some(p.pause) })
+            .collect();
+        let plan = plan_phrases(&inputs, &PlanOptions { body, t0: 0.0, ..Default::default() });
+        let seg = plan.segments.iter().find(|s| s.ipa == "l̪").expect("l̪ segment");
+        seg.t1 - seg.t0
+    };
+    let single = l_dur("tuli");
+    let geminate = l_dur("tulli");
+    assert!(single < 0.060, "expected fast single l̪ (<60 ms), got {single:.4}s");
+    assert!(geminate > single * 1.9, "expected clear geminate contrast: single={single:.4}s geminate={geminate:.4}s");
+
+    // No planned `l̪` gesture may override TbX or lip rounding (guards against alveolar F2-locus rules)
+    let liemi_inputs: Vec<_> = to_phrases("liemi")
+        .into_iter()
+        .map(|p| chimera::phonetics::planner::PhraseInput { segments: p.segments, intonation: Some(p.intonation), pause: Some(p.pause) })
+        .collect();
+    let liemi_plan = plan_phrases(&liemi_inputs, &PlanOptions { body, t0: 0.0, ..Default::default() });
+    let l_gestures: Vec<_> = liemi_plan.gestures.iter().filter(|g| g.label.as_ref().map(|l| l.as_str()) == Some("l̪")).collect();
+    assert!(!l_gestures.is_empty(), "expected l̪ gestures in planned liemi");
+    for g in &l_gestures {
+        assert_eq!(g.targets.get(chimera::control::score::ControlKey::Artic(ArticKey::TbX)), None);
+        assert_eq!(g.targets.get(chimera::control::score::ControlKey::Artic(ArticKey::LipProt)), None);
+    }
+
+    // Midpoint of `u→l→i` with `l̪`'s secondary TbY dip: hollowed predorsum opens a real oral cavity behind the tip
+    let mut aw = HumanAirway::new(96000.0, BODY_MALE);
+    let mut a = HumanArtic { tb_x: 3.0, tb_y: 6.6, ..NEUTRAL };
+    for (k, v) in fi_l.targets.iter() {
+        if k != ArticKey::TbY {
+            *a.get_mut(k) = v;
+        }
+    }
+    aw.apply(&a, 0.0);
+    let cavity_max = aw.or_areas[4..10].iter().copied().fold(0.0f64, f64::max);
+    assert!(cavity_max > 4.0, "expected hollowed oral cavity behind tip (>4 cm²), got {cavity_max:.2}");
+
+    // Renders finitely at a 16 kHz Bluetooth headset sample rate with Dorsum=1.0 active
+    let mut voice = chimera::voice::human_voice::HumanVoice::new(16000.0, BODY_MALE, 4);
+    voice.schedule(&liemi_plan.gestures);
+    voice.set_gate(1.0);
+    let mut buf = [0.0f32; 256];
+    let mut peak = 0.0f32;
+    for _ in 0..40 {
+        voice.render(&mut buf);
+        for &x in &buf {
+            assert!(x.is_finite(), "non-finite sample rendering Finnish l̪ at 16 kHz");
+            peak = peak.max(x.abs());
+        }
+    }
+    assert!(peak > 1e-4, "expected audible output rendering Finnish l̪ at 16 kHz, peak={peak}");
+}
