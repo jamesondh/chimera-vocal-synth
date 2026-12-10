@@ -16,7 +16,8 @@ the existing inventory (no new sounds).
 - An apostrophe keeps a name apart from its suffixes, and marks it as a name: `Ankara'da`.
 - In Sing, a vowel is a note: words split where Turkish spelling splits them (bağ-la-rın-da,
   dik-kat, a doubled consonant sung on both sides). `-` alone holds the previous vowel onto the
-  next note, and hyphens split a word your way.
+  next note, `~` inside a word holds the syllable it falls in (`yürü~yorum`), and hyphens split a
+  word your way.
 - Numbers are read out in Speak ("1.923,5" → "bin dokuz yüz yirmi üç virgül beş").
 
 ## What it does
@@ -47,6 +48,4 @@ Stress, in the order it is decided:
   capitalised word derived from a name takes the name's rule (İstanbullu gets istanBULlu, not
   istanbulLU).
 - No Turkish question tune beyond the nuclear accent; v is never [w].
-- A held note inside a word (`yürü- - yorum`) ends the word at the hyphen, as in English: the
-  syllables are right, but the mouth shows "rü" rather than "rü-".
 - No scramble-test material in Turkish yet.

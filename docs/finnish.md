@@ -28,6 +28,24 @@ Hangul, Cyrillic and Han characters in the same lyrics still go to their own fro
 | Clusters | Word-internal `ng` → long `[ŋː]` (short `[ŋ]` in coda clusters like `englanti`), `nk` → `[ŋk]`, medial `gn` → `[ŋn]` (`magneetti`, while word-initial `gneissi` keeps `gn`), and labial nasal assimilation (`n` before `p/b` → `[m]` `menenpä`, `nm` → `[mː]` `Ahvenanmaa`). Nasal assimilation intentionally stays within single words and does not cross word or hyphen boundaries, where clear/articulated Finnish keeps them distinct. Coda `r` before a consonant (`turma`) is lengthened so the trill strikes cleanly before the next closure, and `l̪` after a voiceless stop (`Revontulet leiskuvat`) is given 88 ms |
 | Stress & intonation | Primary stress on the first syllable; weight-sensitive secondary stress on odd non-final syllables, shifting off a light `CV` syllable onto an immediately following heavy non-final syllable (Suomi et al. 2008: `ó-me-na-nàm-me` vs `ó-me-nà-na-ni`). Compound cardinal numbers (`32` / `kolmekymmentäkaksi`, `17` / `seitsemäntoista`) stress each component's first syllable. Statement intonation |
 
+## The demo songs
+
+Choosing a Finnish demo song in Sing switches the language to FI (`SONG_LANG` in
+`src/song/tunes.ts`); `chimera render song` reads it in the engine's own `DemoSong::lang`.
+
+**Maamme** is the first stanza, six lines, 48 notes and one rest at 65 bpm. The repeat of its
+second half is left out.
+
+- **Tune:** Fredrik Pacius (1848).
+- **Words:** Paavo Cajander's Finnish (1889) of Johan Ludvig Runeberg's "Vårt land".
+- **Notes:** the tenor line of a TBB setting (tenor, baritone, bass), which carries the tune.
+- **Commas:** they come only at the line ends. Each comma starts a phrase with a breath of its own,
+  and *Oi maamme, Suomi,* would breathe after an eighth note.
+- **Rest:** the fourth line ends on a quarter note and an eighth rest before *kuin* (`[0.0, 0.5]`:
+  a demo song's rest is a note of MIDI 0, silent, with no syllable).
+- **Held notes:** *laaksoa ~*, *ei ~* and *ran~taa ~* hold where the tune has more notes than the
+  words have syllables.
+
 ## Not yet
 
 - Unhyphenated compounds with an opening diphthong in a non-initial root (e.g. `lastenhuone`) split `uo` as `u-o` unless written with a hyphen (`lasten-huone`).
