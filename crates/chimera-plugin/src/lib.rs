@@ -26,7 +26,7 @@ mod editor;
 pub mod http;
 pub mod speech;
 
-use self::core::{BREATH_MAX, Core, Event, MIN_SAMPLE_RATE, Prepared, RING_PARAM_DEF, SETTINGS_VERSION, Settings, Shared, Transport, VoiceParams, artic_param_defs, default_tip};
+use self::core::{BEND_RANGE, BEND_RANGE_MAX, BREATH_MAX, Core, Event, MIN_SAMPLE_RATE, Prepared, RING_PARAM_DEF, SETTINGS_VERSION, Settings, Shared, Transport, VoiceParams, artic_param_defs, default_tip};
 
 /// The pronouncing dictionary, parsed once (off the audio thread).
 pub fn g2p() -> &'static EnglishG2P {
@@ -184,6 +184,12 @@ pub struct ChimeraParams {
     pub larynx: FloatParam,
     #[id = "false_folds"]
     pub false_folds: FloatParam,
+    /// the pitch wheel's range, each way (semitones). New parameters go last: some hosts keep
+    /// automation by a parameter's place, not its id. A float in whole steps, not an `IntParam`:
+    /// clap-wrapper's VST3 layer floors a stepped parameter's value, and nih-plug's f32 rounding
+    /// lands 5, 7, 10, 14, 17, 20 and 23 just under, so a fifth became a tritone.
+    #[id = "bend_range"]
+    pub bend_range: FloatParam,
     #[persist = "settings"]
     pub settings: PersistedSettings,
     /// the editor window's size (points)
@@ -246,6 +252,11 @@ impl ChimeraParams {
             rough: percent("Rough", s.roughness),
             fry: percent("Fry", s.fry),
             glide: FloatParam::new("Glide", SCORE_GLIDE as f32, FloatRange::Skewed { min: 0.005, max: 0.6, factor: FloatRange::skew_factor(-2.0) }).with_unit(" ms").with_value_to_string(Arc::new(|v| format!("{:.0}", v * 1000.0))).with_string_to_value(Arc::new(|t| t.trim().trim_end_matches("ms").trim().parse::<f32>().ok().map(|v| v / 1000.0))),
+            bend_range: FloatParam::new("Bend Range", BEND_RANGE, FloatRange::Linear { min: 0.0, max: BEND_RANGE_MAX })
+                .with_step_size(1.0)
+                .with_unit(" st")
+                .with_value_to_string(formatters::v2s_f32_rounded(0))
+                .with_string_to_value(Arc::new(|t| parse_finite(t.trim().trim_end_matches("st")))),
             ring: percent("Ring", NEUTRAL.epilarynx),
             restart: BoolParam::new("Restart Lyrics On Play", true),
             mpe: BoolParam::new("MPE", true),
@@ -298,6 +309,7 @@ impl ChimeraParams {
             rough: self.rough.value(),
             fry: self.fry.value(),
             glide: self.glide.value(),
+            bend_range: self.bend_range.value(),
             ring: self.ring.value(),
             restart: self.restart.value(),
             mpe: self.mpe.value(),
@@ -327,8 +339,9 @@ impl ChimeraParams {
 /// (ignoring malformed entries such as `null` without losing sibling fields, and defaulting
 /// missing ones to neutral so loading an old project into a modified instance resets to neutral),
 /// clears `Settings.artic`, preserves `Settings.tip_free`, and bumps `Settings.version`.
-/// Partial states that omit `"settings"` reset `Settings` to default, and out-of-range articulator
-/// parameter values are clamped to each parameter's range.
+/// Partial states that omit `"settings"` reset `Settings` to default, out-of-range articulator
+/// parameter values are clamped to each parameter's range, and a missing `bend_range` (a project
+/// from before it) is the old fixed ±2.
 pub fn migrate_state(state: &mut PluginState) {
     let defs = artic_param_defs();
     match state.fields.get("settings").and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok()) {
@@ -387,6 +400,15 @@ pub fn migrate_state(state: &mut PluginState) {
     if let Some(ParamValue::F32(v)) = state.params.get_mut(RING_PARAM_DEF.id) {
         *v = if v.is_finite() { v.clamp(RING_PARAM_DEF.min, RING_PARAM_DEF.max) } else { RING_PARAM_DEF.default };
     }
+    // a project from before `bend_range` bends ±2, as it did then, whatever this instance was set to;
+    // a value out of range is clamped to a whole step in range; one not finite or of the wrong kind
+    // is the default
+    let range = match state.params.get("bend_range") {
+        // (+ 0.0: a saved -0 would show as "-0 st")
+        Some(ParamValue::F32(v)) if v.is_finite() => v.clamp(0.0, BEND_RANGE_MAX).round() + 0.0,
+        _ => BEND_RANGE,
+    };
+    state.params.insert("bend_range".to_string(), ParamValue::F32(range));
 }
 
 pub struct Chimera {

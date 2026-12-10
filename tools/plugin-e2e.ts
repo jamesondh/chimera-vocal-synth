@@ -226,6 +226,31 @@ try {
   await until("a host key breathes at its pitch", async () => Math.abs((await tele())!.f0 - 440) < 8);
   await until("the readout follows it", async () => /440 Hz/.test((await page.locator(".s-keys").textContent()) ?? ""));
   await host("off", 69);
+  // the computer keyboard is the host's in its plugin window (Live plays its own note from the same
+  // key): the page plays nothing from letters and doesn't hold them back, held or repeating. Whether
+  // a native webview then hands them to the host isn't something Chromium can show.
+  await page.evaluate(() => {
+    (document.activeElement as HTMLElement | null)?.blur();
+    const w = window as never as { __keysPrevented: string[] };
+    w.__keysPrevented = [];
+    window.addEventListener("keydown", (e) => void (e.defaultPrevented && w.__keysPrevented.push(e.key)));
+  });
+  const notesSent = () => page.evaluate(() => (window as never as { __sent: string[] }).__sent.map((m) => JSON.parse(m)).filter((m) => m.type === "note").length);
+  const notesBefore = await notesSent();
+  await until("a host note-off ends it in Play", async () => (await tele())!.gate < 0.1);
+  const firstKey = page.locator(".keys .key.white").first();
+  const lowest = await firstKey.getAttribute("aria-label");
+  await page.keyboard.down("w");
+  await page.keyboard.down("w");
+  await page.keyboard.press("x");
+  const raised = await firstKey.getAttribute("aria-label");
+  await page.keyboard.press("z");
+  await page.waitForTimeout(300);
+  await page.keyboard.up("w");
+  check("a letter key plays no note from the page in a host's window", (await notesSent()) === notesBefore && (await tele())!.gate < 0.1, { notes: (await notesSent()) - notesBefore, gate: (await tele())!.gate });
+  check("nor holds it back from the webview", (await page.evaluate(() => (window as never as { __keysPrevented: string[] }).__keysPrevented)).length === 0, await page.evaluate(() => (window as never as { __keysPrevented: string[] }).__keysPrevented));
+  check("Z and X still move the on-screen keys an octave", raised !== lowest && (await firstKey.getAttribute("aria-label")) === lowest, { lowest, raised, back: await firstKey.getAttribute("aria-label") });
+  check("the keys don't advertise letters as notes there", (await page.locator(".keys").getAttribute("aria-label")) === "Keyboard. Z and X change octave.");
   await page.getByRole("button", { name: "Whisper" }).click();
   await until("a saved setting reaches the project", async () => (await state()).settings.voiced === false);
   await page.getByRole("button", { name: "Whisper" }).click();
