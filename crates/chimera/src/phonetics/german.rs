@@ -48,6 +48,11 @@ fn is_back_vowel(c: char) -> bool {
     "aou".contains(c)
 }
 
+/// Decomposed umlauts (u + U+0308, as macOS file names and some PDFs have them) as single letters.
+pub(super) fn compose(text: &str) -> String {
+    super::finnish::normalize_nfc(text).replace("u\u{0308}", "ü").replace("U\u{0308}", "Ü")
+}
+
 fn is_letter(c: char) -> bool {
     c.is_ascii_alphabetic() || "äöüßÄÖÜẞ".contains(c)
 }
@@ -128,6 +133,7 @@ fn is_long(w: &[char], i: usize, stressed: bool) -> bool {
             ('p', Some('h')) | ('t', Some('h')) => (2, 1),
             ('s', Some('c')) if w.get(k + 2) == Some(&'h') => (3, 2),
             ('c', Some('k')) | ('t', Some('z')) | ('s', Some('s')) | ('p', Some('f')) | ('n', Some('g')) => (2, 2),
+            ('x', _) => (1, 2), // [ks]
             _ => (1, 1),
         };
         if weight == 1 && step == 2 && w[k] == 'c' && "äöü".contains(vowel) {
@@ -165,19 +171,18 @@ fn stressed_vowel(w: &[char], vowels: &[usize]) -> Option<usize> {
         return None;
     }
     let n = vowels.len();
-    // unstressed prefixes: the stress goes to the first syllable after them
-    for p in ["ver", "ent", "emp", "zer", "ge", "be", "er"] {
-        if n >= 2 && word.starts_with(p) && word.len() > p.len() + 1 && n >= 3 {
-            return Some(1);
-        }
-    }
     // -ieren and its forms stress the ie
-    if let Some(p) = ["ieren", "iert", "ierte", "ierten"].iter().find_map(|s| word.strip_suffix(s).map(|_| word.len() - s.len())) {
-        let ord = w[..p].iter().filter(|c| is_vowel_letter(**c)).count();
-        return Some(ord.min(n - 1));
+    if let Some(s) = ["ieren", "iert", "ierte", "ierten"].iter().find(|s| word.ends_with(**s)) {
+        return vowels.iter().position(|v| *v == w.len() - s.len()).or(Some(0));
+    }
+    if has_prefix(w, &word, vowels) {
+        return Some(1);
     }
     // the tens: -zig and -ßig stress the syllable before them ("zwanzig", "einundzwanzig")
     if n >= 2 && (word.ends_with("zig") || word.ends_with("ßig")) {
+        return Some(n - 2);
+    }
+    if n >= 2 && word.ends_with("tionen") {
         return Some(n - 2);
     }
     // endings that take the stress themselves
@@ -189,12 +194,54 @@ fn stressed_vowel(w: &[char], vowels: &[usize]) -> Option<usize> {
     Some(0)
 }
 
+/// Letters that are written as vowels and are none: the u of `qu` ("Quelle" [kvɛlə]) and the i of
+/// `tion`, a glide into the o ("Nation" [naˈtsi̯oːn], two syllables).
+fn is_glide(w: &[char], i: usize) -> bool {
+    let after = |c: char| i > 0 && w[i - 1] == c;
+    (w[i] == 'u' && after('q')) || (w[i] == 'i' && after('t') && w[i + 1..].starts_with(&['o', 'n']))
+}
+
+/// Unstressed prefixes: the stress goes to the syllable after them.
+const PREFIXES: &[&str] = &["ver", "ent", "emp", "zer", "ge", "be", "er"];
+/// Separable prefixes (stressed themselves), after which a stem starts.
+const SEPARABLE: &[&str] = &["bei", "an", "auf", "aus", "ein", "ab", "vor", "zu", "um", "hin", "her"];
+
+/// Whether the word is one of [`PREFIXES`] and a stem. With three vowels or more the prefix is
+/// taken at its word ("besuchen"). With two, the second vowel has to be a full one in a closed
+/// syllable ("bezahlt", "Geburt", "versteht", "bestellt"), so "gehen", "gestern" and "Erde" are
+/// not prefixed.
+fn has_prefix(w: &[char], word: &str, vowels: &[usize]) -> bool {
+    let Some(p) = PREFIXES.iter().find(|p| word.starts_with(**p)) else { return false };
+    // the e of "Beispiel" and "Geige" belongs to its ei
+    if w.len() <= p.len() + 1 || vowel_grapheme(w, vowels[0]).is_some() {
+        return false;
+    }
+    match vowels {
+        [_, v] => {
+            let grapheme = vowel_grapheme(w, *v);
+            let tail = &w[v + grapheme.map_or(1, |(l, _, _)| l)..];
+            let weak = w[*v] == 'e' && grapheme.is_none();
+            *v >= p.len() && !tail.is_empty() && (!weak || tail[0] == 'h' || tail.len() >= 3)
+        }
+        _ => vowels.len() >= 3,
+    }
+}
+
+/// Whether a stem starts at `i`, so its `sp`/`st` is [ʃp]/[ʃt]: the start of the word, or after a
+/// prefix ("verstehen", "Beispiel", but not "gestern", "erste" or "einst").
+fn stem_starts(w: &[char], i: usize, prefixed: bool) -> bool {
+    let before: String = w[..i].iter().collect();
+    i == 0
+        || (prefixed && PREFIXES.contains(&before.as_str()))
+        || (SEPARABLE.contains(&before.as_str()) && w[i + 2..].iter().any(|c| is_vowel_letter(*c)))
+}
+
 /// The letter positions of the vowels (one per vowel grapheme).
 fn vowel_positions(w: &[char]) -> Vec<usize> {
     let mut out = Vec::new();
     let mut i = 0;
     while i < w.len() {
-        if is_vowel_letter(w[i]) {
+        if is_vowel_letter(w[i]) && !is_glide(w, i) {
             out.push(i);
             i += vowel_grapheme(w, i).map(|(l, _, _)| l).unwrap_or(1);
         } else {
@@ -220,6 +267,9 @@ fn letters_to_phones(w: &[char], stressed: Option<usize>) -> Vec<Phone> {
     let mut i = 0;
     let n = w.len();
     let mut last_vowel_letter: Option<char> = None;
+    let vowels = vowel_positions(w);
+    let prefixed = stressed == Some(1) && has_prefix(w, &w.iter().collect::<String>(), &vowels);
+    let plain = |ipa, letter| Phone { ipa, syllable: None, length: None, dur: None, letter };
     // a vowel-initial word starts with a glottal stop
     if w.first().is_some_and(|c| is_vowel_letter(*c)) {
         out.push(Phone { ipa: "ʔ", syllable: None, length: None, dur: None, letter: 0 });
@@ -228,6 +278,11 @@ fn letters_to_phones(w: &[char], stressed: Option<usize>) -> Vec<Phone> {
         let c = w[i];
         let at = |k: usize, ch: char| w.get(k) == Some(&ch);
         // ---------------------------------------------------------------- vowels
+        if is_glide(w, i) {
+            out.push(plain(if c == 'u' { "v" } else { "j" }, i));
+            i += 1;
+            continue;
+        }
         if is_vowel_letter(c) {
             let syl = nv;
             nv += 1;
@@ -277,15 +332,21 @@ fn letters_to_phones(w: &[char], stressed: Option<usize>) -> Vec<Phone> {
             ("tʃ", 4, false)
         } else if c == 'd' && at(i + 1, 's') && at(i + 2, 'c') && at(i + 3, 'h') {
             ("dʒ", 4, false)
-        } else if c == 't' && at(i + 1, 'i') && at(i + 2, 'o') && at(i + 3, 'n') && i + 4 == n {
-            // -tion: [tsi̯oːn], the i a short glide into the stressed o
+        } else if c == 't' && at(i + 1, 'i') && at(i + 2, 'o') && at(i + 3, 'n') {
+            // -tion: [tsi̯oːn], the i a glide into the stressed o (`is_glide`)
             out.push(Phone { ipa: "ts", syllable: None, length: None, dur: None, letter: i });
             i += 1;
             continue;
         } else if c == 's' && at(i + 1, 'c') && at(i + 2, 'h') {
             ("ʃ", 3, false)
         } else if c == 'c' && at(i + 1, 'h') && at(i + 2, 's') {
-            ("k", 2, false)
+            out.extend([plain("k", i), plain("s", i + 2)]);
+            i += 3;
+            continue;
+        } else if c == 'x' {
+            out.extend([plain("k", i), plain("s", i)]);
+            i += 1;
+            continue;
         } else if c == 'c' && at(i + 1, 'h') {
             // velar after a back vowel, palatal everywhere else
             let back = last_vowel_letter.is_some_and(is_back_vowel);
@@ -314,8 +375,8 @@ fn letters_to_phones(w: &[char], stressed: Option<usize>) -> Vec<Phone> {
             // the g of a final -ig ("König")
             ("ç", 1, false)
         } else {
-            // sp/st at the start of a word are [ʃp]/[ʃt]
-            if i == 0 && c == 's' && (at(1, 'p') || at(1, 't')) {
+            // sp/st at the start of a stem are [ʃp]/[ʃt]
+            if c == 's' && (at(i + 1, 'p') || at(i + 1, 't')) && stem_starts(w, i, prefixed) {
                 out.push(Phone { ipa: "ʃ", syllable: None, length: None, dur: None, letter: i });
                 i += 1;
                 continue;
@@ -338,7 +399,6 @@ fn letters_to_phones(w: &[char], stressed: Option<usize>) -> Vec<Phone> {
                 't' => "t",
                 'v' => "f",
                 'w' => "v",
-                'x' => "ks",
                 'y' => "j",
                 'z' => "ts",
                 'c' => "k",
@@ -389,9 +449,11 @@ const WORDS: &[(&str, &str)] = &[
     ("ist", "ɪst"), ("sind", "zɪnt"), ("war", "vaːɐ̯"), ("hat", "hat"), ("bin", "bɪn"), ("bist", "bɪst"),
     ("mich", "mɪç"), ("dich", "dɪç"), ("sich", "zɪç"), ("uns", "ʊns"), ("euch", "ɔɪç"), ("bis", "bɪs"),
     ("ab", "ap"), ("ob", "ɔp"), ("weg", "veːk"), ("man", "man"), ("bus", "bʊs"), ("typ", "tyːp"), ("zwei", "tsvaɪ"),
-    ("drei", "dʁaɪ"), ("vier", "fiːɐ̯"), ("fünf", "fynf"), ("sechs", "zɛks"), ("sieben", "ˈziːbn̩"),
-    ("acht", "axt"), ("neun", "nɔɪn"), ("zehn", "tseːn"), ("sehr", "zeːɐ̯"),
+    ("drei", "dʁaɪ"), ("vier", "fiːɐ̯"), ("fünf", "fynf"), ("sechs", "zɛks"), ("sieben", "ˈziːbən"),
+    ("acht", "axt"), ("neun", "nɔɪn"), ("zehn", "tseːn"),
     // Partizipien: die Vorsilbenregel greift erst ab drei Vokalen, und "ge" allein ist zu unsicher
+    ("denn", "dɛn"), ("wenn", "vɛn"), ("gegen", "ˈgeːgən"),
+    ("sagt", "zaːkt"), ("sagst", "zaːkst"), ("sagte", "ˈzaːktə"),
     ("gemacht", "gəˈmaxt"), ("gesagt", "gəˈzaːkt"), ("gesehen", "gəˈzeːən"),
     ("gegeben", "gəˈgeːbən"), ("gefunden", "gəˈfʊndən"), ("genommen", "gəˈnɔmən"),
     ("gegessen", "gəˈgɛsən"), ("gehört", "gəˈhøːɐ̯t"), ("gelesen", "gəˈleːzən"),
@@ -424,7 +486,7 @@ fn exception(word: &str) -> Option<&'static str> {
 /// A consonant cluster that can start a German syllable (IPA).
 const ONSETS: &[&str] = &[
     "ʃpʁ", "ʃtʁ", "ʃpl", "ʃp", "ʃt", "ʃl", "ʃm", "ʃn", "ʃv", "ʃʁ", "ʃ",
-    "pf", "ts", "tsv", "kv", "ks", "pʁ", "pl", "bʁ", "bl", "tʁ", "dʁ", "kʁ", "kl", "gʁ", "gl",
+    "pf", "ts", "tsv", "tsj", "kv", "ks", "pʁ", "pl", "bʁ", "bl", "tʁ", "dʁ", "kʁ", "kl", "gʁ", "gl",
     "fʁ", "fl", "kn", "gn", "pn", "ʃt", "t", "p", "k", "b", "d", "g", "f", "v", "z", "s", "m",
     "n", "l", "ʁ", "h", "j", "ʔ",
 ];
@@ -480,7 +542,7 @@ fn parsed_segments(w: &[char], stressed: Option<usize>) -> (Vec<Segment>, Vec<us
 }
 
 /// One word, as typed, to segments with stress.
-pub fn word(typed: &str, _phrase_initial: bool) -> Vec<Segment> {
+pub fn word(typed: &str) -> Vec<Segment> {
     let letters: Vec<char> = typed.chars().filter(|c| is_letter(*c)).map(de_lower).collect();
     if letters.is_empty() {
         return Vec::new();
@@ -508,16 +570,19 @@ fn is_nucleus(ipa: &str) -> bool {
     super::planner::is_vowel(ipa, BodyMix::MALE) || matches!(ipa, "aɪ" | "aʊ" | "ɔɪ")
 }
 
-/// One word's sung syllables. The text of each is the spelling it covers; a word from `WORDS`
-/// keeps its whole spelling on its first note.
-fn sung_syllables(typed: &str, phrase_initial: bool) -> Vec<Syllable> {
+/// One word's sung syllables. The text of each is the spelling it covers; a word from `WORDS` is
+/// split where the rules split it, or keeps its whole spelling on its first note if they count its
+/// syllables differently.
+fn sung_syllables(typed: &str) -> Vec<Syllable> {
     let typed_chars: Vec<char> = typed.chars().filter(|c| is_letter(*c)).collect();
     let letters: Vec<char> = typed_chars.iter().map(|c| de_lower(*c)).collect();
     if letters.is_empty() {
         return Vec::new();
     }
     let word: String = letters.iter().collect();
-    let (segs, letters_of, nuclei) = match exception(&word) {
+    let ruled = parsed_segments(&letters, stressed_vowel(&letters, &vowel_positions(&letters)));
+    let starts: Vec<usize> = syllable_ranges(&ruled.0, &ruled.2).iter().map(|&(a, _, _)| ruled.1[a]).collect();
+    let (segs, nuclei) = match exception(&word) {
         Some(ipa) => {
             let mut segs = super::ipa::tokenize_ipa(ipa);
             // a one-note word says its stress, even when the entry left the mark out
@@ -534,18 +599,17 @@ fn sung_syllables(typed: &str, phrase_initial: bool) -> Vec<Syllable> {
                     flags[i] = false;
                 }
             }
-            (segs, vec![0usize; flags.len()], flags)
+            (segs, flags)
         }
-        None => parsed_segments(&letters, stressed_vowel(&letters, &vowel_positions(&letters))),
+        None => (ruled.0, ruled.2),
     };
     let ranges = syllable_ranges(&segs, &nuclei);
+    let same = starts.len() == ranges.len();
+    let start = |k: usize| if k == 0 { 0 } else if same && k < starts.len() { starts[k] } else { typed_chars.len() };
     let mut out: Vec<Syllable> = Vec::new();
     for (k, &(a, b, c)) in ranges.iter().enumerate() {
-        let from = letters_of.get(a).copied().unwrap_or(0);
-        let to = ranges.get(k + 1).map(|&(na, _, _)| letters_of.get(na).copied().unwrap_or(typed_chars.len())).unwrap_or(typed_chars.len());
-        let _ = phrase_initial;
         out.push(Syllable {
-            text: typed_chars[from.min(typed_chars.len())..to.min(typed_chars.len())].iter().collect(),
+            text: typed_chars[start(k)..start(k + 1)].iter().collect(),
             onset: segs[a..b].to_vec(),
             nucleus: segs[b].clone(),
             coda: segs[b + 1..c].to_vec(),
@@ -567,16 +631,7 @@ impl FrontEnd for German {
         is_letter(c) || c == '-' || c == '\''
     }
     fn word(&self, tok: &str) -> Vec<Syllable> {
-        self.word_after(tok, None)
-    }
-    fn word_after(&self, tok: &str, prev: Option<&str>) -> Vec<Syllable> {
-        let mut initial = prev.is_none();
-        let mut out = Vec::new();
-        for part in tok.split('-').filter(|p| p.chars().any(is_letter)) {
-            out.append(&mut sung_syllables(part, initial));
-            initial = false;
-        }
-        out
+        tok.split('-').flat_map(sung_syllables).collect()
     }
 }
 
@@ -588,14 +643,14 @@ pub fn lyrics_to_syllables(text: &str) -> Vec<Syllable> {
 /// German text → phrases of segments. Phrase punctuation breaks phrases as in English; numbers are
 /// read out in German ("21" → "einundzwanzig", "3,5" → "drei komma fünf").
 pub fn to_phrases(text: &str) -> Vec<Phrase> {
-    let normalized = expand_numbers(text);
+    let normalized = expand_numbers(&compose(text));
     let mut phrases = Vec::new();
     let mut words: Vec<String> = Vec::new();
     let mut flush = |delim: &str, words: &mut Vec<String>| {
         let mut segs: Vec<Segment> = Vec::new();
         let mut said: Vec<String> = Vec::new();
         for w in words.drain(..) {
-            let mut ws = word(&w, said.is_empty());
+            let mut ws = word(&w);
             let Some(last) = ws.last_mut() else { continue };
             last.word_end = Some(true);
             segs.append(&mut ws);
@@ -628,7 +683,6 @@ pub fn to_phrases(text: &str) -> Vec<Phrase> {
 const ONES: [&str; 10] = ["null", "eins", "zwei", "drei", "vier", "fünf", "sechs", "sieben", "acht", "neun"];
 const TEENS: [&str; 10] = ["zehn", "elf", "zwölf", "dreizehn", "vierzehn", "fünfzehn", "sechzehn", "siebzehn", "achtzehn", "neunzehn"];
 const TENS: [&str; 10] = ["", "", "zwanzig", "dreißig", "vierzig", "fünfzig", "sechzig", "siebzig", "achtzig", "neunzig"];
-const SCALES: [(u64, &str); 4] = [(1_000_000_000_000, "Billion"), (1_000_000_000, "Milliarde"), (1_000_000, "Million"), (1_000, "tausend")];
 
 fn below_thousand(n: u64, out: &mut Vec<String>) {
     let (h, t, o) = ((n / 100) as usize, (n / 10 % 10) as usize, (n % 10) as usize);
@@ -651,32 +705,23 @@ fn below_thousand(n: u64, out: &mut Vec<String>) {
     }
 }
 
-/// Digits → German number words (digit by digit past the billions).
+/// Digits → German number words (digit by digit from a million).
 fn number_words(digits: &str) -> String {
     let d = digits.trim_start_matches('0');
     if d.is_empty() {
         return ONES[0].into();
     }
-    let Some(mut n) = d.parse::<u64>().ok().filter(|n| *n < 1_000_000_000_000_000) else {
+    let Some(n) = d.parse::<u64>().ok().filter(|n| *n < 1_000_000) else {
         return digits.bytes().map(|b| ONES[(b - b'0') as usize]).collect::<Vec<_>>().join(" ");
     };
     let mut out: Vec<String> = Vec::new();
-    for (scale, name) in SCALES {
-        let q = n / scale;
-        if q > 0 {
-            if scale == 1_000 {
-                below_thousand(q, &mut out);
-                out.push(name.into());
-            } else {
-                if q > 1 {
-                    below_thousand(q, &mut out);
-                }
-                out.push(name.into());
-            }
-            n %= scale;
+    if n >= 1_000 {
+        if n >= 2_000 {
+            below_thousand(n / 1_000, &mut out);
         }
+        out.push("tausend".into());
     }
-    below_thousand(n, &mut out);
+    below_thousand(n % 1_000, &mut out);
     out.join("")
 }
 

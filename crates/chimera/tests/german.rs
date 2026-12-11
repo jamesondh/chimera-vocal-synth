@@ -3,6 +3,9 @@
 use chimera::phonetics::german::{lyrics_to_syllables, to_phrases, word};
 use chimera::phonetics::syllables::{Lang, lyrics_in};
 use chimera::phonetics::mandarin::MandarinLexicon;
+use chimera::anatomy::human::BodyMix;
+use chimera::phonetics::inventory::phoneme;
+use chimera::phonetics::planner::is_vowel;
 use chimera::phonetics::{Segment, Syllable};
 
 /// Segments as IPA, a stress mark before the stressed vowel, ː after a long one and a space after
@@ -23,7 +26,7 @@ fn de(text: &str) -> String {
 }
 /// One word, not phrase-initial.
 fn w(typed: &str) -> String {
-    shown(&word(typed, false))
+    shown(&word(typed))
 }
 
 #[test]
@@ -125,14 +128,14 @@ fn function_words_take_no_pitch_accent() {
     // sentence sound like a list
     for f in ["der", "die", "das", "und", "ist", "im", "auf", "dem", "sie"] {
         assert!(
-            !word(f, false).iter().any(|s| s.stress == Some(1)),
+            !word(f).iter().any(|s| s.stress == Some(1)),
             "{f} should carry no stress"
         );
     }
     // content words keep theirs
     for c in ["Mond", "Bücher", "Tisch", "Kind", "Wald"] {
         assert!(
-            word(c, false).iter().any(|s| s.stress == Some(1)),
+            word(c).iter().any(|s| s.stress == Some(1)),
             "{c} should carry stress"
         );
     }
@@ -146,4 +149,76 @@ fn a_final_er_stays_one_syllable() {
     assert_eq!(syls[0].text, "der");
     assert_eq!(syls[0].nucleus.ipa, "e");
     assert_eq!(syls[0].coda.last().map(|s| s.ipa.as_str()), Some("ɐ"));
+}
+
+/// Sung syllables as `onset nucleus coda[text]`, a stress mark before the stressed ones.
+fn sung(text: &str) -> String {
+    let ipa = |s: &[Segment]| s.iter().map(|s| s.ipa.as_str()).collect::<String>();
+    lyrics_to_syllables(text)
+        .iter()
+        .map(|s| format!("{}{}{}{}[{}]", if s.nucleus.stress == Some(1) { "ˈ" } else { "" }, ipa(&s.onset), s.nucleus.ipa, ipa(&s.coda), s.text))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+#[test]
+fn ieren_is_found_by_its_vowel_not_by_bytes() {
+    // counted in bytes, the umlauts ran past the end of the word and panicked
+    assert!(sung("ääääääääieren").ends_with("ˈi[ie] ʁən[ren]"));
+    // and counted in letters, the ei was two syllables
+    assert_eq!(sung("einstudieren"), "ʔaɪn[ein] ʃtu[stu] ˈdi[die] ʁən[ren]");
+}
+
+#[test]
+fn every_sound_is_one_the_planner_knows() {
+    // x was one segment "ks", which has no gesture, so "Axt" was sung [at]
+    let words = "Axt Hexe Quelle wachsen sechs Nation Pfütze Tschechisch Dschungel Physik Theater König Bücher Straße Jahr Häuser sieben Zwölf";
+    for s in to_phrases(words).iter().flat_map(|p| &p.segments) {
+        let known = phoneme(&s.ipa, BodyMix::MALE).is_some() || is_vowel(&s.ipa, BodyMix::MALE) || ["aɪ", "aʊ", "ɔɪ"].contains(&s.ipa.as_str());
+        assert!(known, "{}", s.ipa);
+    }
+    assert_eq!(sung("Axt"), "ˈʔakst[Axt]");
+}
+
+#[test]
+fn a_note_for_each_syllable_with_its_own_text() {
+    assert_eq!(sung("Nation"), "na[Na] ˈtsjon[tion]");
+    assert_eq!(sung("Nationen"), "na[Na] ˈtsjo[tio] nən[nen]");
+    assert_eq!(sung("sieben"), "ˈzi[sie] bən[ben]");
+    // words from the exception list, whose first note was blank
+    assert_eq!(sung("gemacht"), "gə[ge] ˈmaxt[macht]");
+    assert_eq!(sung("gesehen"), "gə[ge] ˈze[seh] ən[en]");
+}
+
+#[test]
+fn decomposed_umlauts_read_as_composed_ones() {
+    assert_eq!(sung("BU\u{308}CHER"), sung("BÜCHER"));
+    assert_eq!(de("scho\u{308}n u\u{308}ber"), de("schön über"));
+}
+
+#[test]
+fn common_words_the_rules_missed() {
+    assert_eq!(w("Quelle"), "kvˈɛlə");
+    assert_eq!(w("wachsen"), "vˈaksən");
+    assert_eq!(w("bezahlt"), "bətsˈaːlt");
+    assert_eq!(w("wenn"), "vɛn");
+    assert_eq!(sung("sagt"), "ˈzakt[sagt]");
+    assert!(lyrics_to_syllables("sagt")[0].nucleus.dur > lyrics_to_syllables("hat")[0].nucleus.dur, "sagt is long");
+}
+
+#[test]
+fn sp_and_st_after_a_prefix_start_the_stem() {
+    for (word, ipa) in [("Beispiel", "bˈaɪʃpiːl"), ("verstehen", "fəʁʃtˈeːən"), ("versteht", "fəʁʃtˈeːt"), ("bestellt", "bəʃtˈɛlt"), ("Gespräch", "gəʃpʁˈɛç")] {
+        assert_eq!(w(word), ipa);
+    }
+    // no prefix here, though the letters are the same
+    for word in ["gestern", "erste", "beste", "einst", "Geister", "Fenster"] {
+        assert!(!w(word).contains('ʃ'), "{word} {}", w(word));
+    }
+}
+
+#[test]
+fn numbers_past_a_million_are_read_digit_by_digit() {
+    assert_eq!(de("2.500"), de("zweitausendfünfhundert"));
+    assert_eq!(de("1.000.000"), de("eins null null null null null null"));
 }

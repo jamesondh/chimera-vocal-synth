@@ -357,7 +357,7 @@ pub fn lyrics_in(text: &str, g2p: &impl WordSource, zh: &MandarinLexicon, lang: 
     match lang {
         Lang::En => read_lyrics(text, &[&Pinyin, &English(g2p), &Korean, &Russian, &Japanese, &Mandarin(zh)]),
         Lang::Tr => read_lyrics(text, &[&Pinyin, &Turkish, &Korean, &Russian, &Japanese, &Mandarin(zh)]),
-        Lang::De => read_lyrics(text, &[&Pinyin, &German, &Korean, &Russian, &Japanese, &Mandarin(zh)]),
+        Lang::De => read_lyrics(&super::german::compose(text), &[&Pinyin, &German, &Korean, &Russian, &Japanese, &Mandarin(zh)]),
         Lang::Fi => {
             let nfc = super::finnish::normalize_nfc(text);
             let mut out = read_lyrics(&nfc, &[&Pinyin, &Finnish, &Korean, &Russian, &Japanese, &Mandarin(zh)]);
