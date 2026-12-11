@@ -185,9 +185,24 @@ fn a_note_for_each_syllable_with_its_own_text() {
     assert_eq!(sung("Nation"), "na[Na] ˈtsjon[tion]");
     assert_eq!(sung("Nationen"), "na[Na] ˈtsjo[tio] nən[nen]");
     assert_eq!(sung("sieben"), "ˈzi[sie] bən[ben]");
+    assert_eq!(sung("Million"), "mɪ[Mil] ˈljon[lion]");
+    assert_eq!(sung("Achse"), "ˈʔak[Ach] sə[se]");
+    assert_eq!(sung("Kuchen"), "ˈku[Ku] xən[chen]");
+    assert_eq!(sung("Mädchen"), "ˈmɛt[Mäd] çən[chen]");
+    assert_eq!(sung("Versteck"), "fəʁ[Ver] ˈʃtɛk[steck]");
+    assert_eq!(sung("Wasser"), "ˈva[Was] sɐ[ser]");
+    assert_eq!(sung("sehen"), "ˈze[se] ən[hen]");
     // words from the exception list, whose first note was blank
     assert_eq!(sung("gemacht"), "gə[ge] ˈmaxt[macht]");
-    assert_eq!(sung("gesehen"), "gə[ge] ˈze[seh] ən[en]");
+    assert_eq!(sung("gesehen"), "gə[ge] ˈze[se] ən[hen]");
+}
+
+#[test]
+fn a_long_paste_is_read_in_linear_time() {
+    // each st copied the word before it, and the onset search the whole cluster: 8,000 took 1 s
+    let t = std::time::Instant::now();
+    lyrics_to_syllables(&format!("a{}e", "st".repeat(50_000)));
+    assert!(t.elapsed().as_secs() < 5, "{:?}", t.elapsed());
 }
 
 #[test]
@@ -202,17 +217,25 @@ fn common_words_the_rules_missed() {
     assert_eq!(w("wachsen"), "vˈaksən");
     assert_eq!(w("bezahlt"), "bətsˈaːlt");
     assert_eq!(w("wenn"), "vɛn");
+    assert_eq!(w("genau"), "gənˈaʊ");
+    // the h starts the stem, and is not the be-'s
+    assert_eq!(w("behalten"), "bəhˈaltən");
+    // ch is velar right after a back vowel only, and the vowel before it is short unless it is u
+    assert_eq!(w("durch"), "dʊʁç");
+    assert_eq!(w("sprechen"), "ʃpʁˈɛçən");
+    assert_eq!(w("machen"), "mˈaxən");
+    assert_eq!(w("euch"), "ɔɪç");
     assert_eq!(sung("sagt"), "ˈzakt[sagt]");
     assert!(lyrics_to_syllables("sagt")[0].nucleus.dur > lyrics_to_syllables("hat")[0].nucleus.dur, "sagt is long");
 }
 
 #[test]
 fn sp_and_st_after_a_prefix_start_the_stem() {
-    for (word, ipa) in [("Beispiel", "bˈaɪʃpiːl"), ("verstehen", "fəʁʃtˈeːən"), ("versteht", "fəʁʃtˈeːt"), ("bestellt", "bəʃtˈɛlt"), ("Gespräch", "gəʃpʁˈɛç")] {
+    for (word, ipa) in [("Beispiel", "bˈaɪʃpiːl"), ("verstehen", "fəʁʃtˈeːən"), ("versteht", "fəʁʃtˈeːt"), ("bestellt", "bəʃtˈɛlt"), ("Gespräch", "gəʃpʁˈɛç"), ("aussteigen", "ʔˈaʊsʃtaɪgən"), ("aufgestanden", "ʔˈaʊfgəʃtandən")] {
         assert_eq!(w(word), ipa);
     }
     // no prefix here, though the letters are the same
-    for word in ["gestern", "erste", "beste", "einst", "Geister", "Fenster"] {
+    for word in ["gestern", "erste", "erstmals", "Bestzeit", "beste", "einst", "einstweilen", "vorgestern", "Geister", "Fenster"] {
         assert!(!w(word).contains('ʃ'), "{word} {}", w(word));
     }
 }

@@ -24,7 +24,7 @@ spelling is regular enough that grapheme rules plus a short list of frequent wor
 | Vowel length | From the spelling, as German writes it: a doubled vowel (`Bahn`, `See`), `ie` (`viel`), a lengthening `h` (`sehen`, `zehn`) and an open syllable with one consonant (`Vater`, `lesen`, `gut`) are long; a doubled consonant, `ck`, `tz`, `ss`, `ng` and most clusters (`Mutter`, `Brücke`, `singen`, `Wind`, `Berg`) are short. An umlaut before `ch` stays short (`Bücher`, `Töchter`) where a plain vowel is long (`Buch`, `Tuch`) |
 | Vowels | `a e i o u ä ö ü` short and long, `y` as `y` (`Physik`, `Typ`) |
 | Diphthongs | `ei ai` → `aɪ`, `au` → `aʊ`, `eu äu` → `ɔɪ` (`Haus`, `Häuser`, `neun`), `ie` → long `i` (`viel`, `spielen`) |
-| `ch` | Velar `x` after `a o u au` (`Buch`, `Nacht`, `auch`), palatal `ç` everywhere else (`ich`, `Bücher`, `Mädchen`); `chs` → `ks` (`sechs`, `wachsen`) |
+| `ch` | Velar `x` right after `a o u au` (`Buch`, `Nacht`, `auch`), palatal `ç` everywhere else (`ich`, `durch`, `Bücher`, `Mädchen`); `chs` → `ks` (`sechs`, `wachsen`) |
 | `-ig` | Final `-ig` is `ɪç` (`König`, `billig`, `zwanzig`), not `ɪk` |
 | `s` | `s` before a vowel is voiced `z` (`sagen`, `lesen`), otherwise `s`; `ß` and `ss` are `s` (`Straße`, `Wasser`); `sp st` at the start of a word, or of the stem after a prefix, are `ʃp ʃt` (`Stein`, `Sport`, `verstehen`, `Beispiel`; not `gestern`) |
 | `z v w qu` | `z` → `ts` (`Zeit`, `Zug`), `v` → `f` (`Vater`, `viel`), `w` → `v` (`Wasser`, `wie`), `qu` → `kv` (`Quelle`) |
@@ -48,8 +48,9 @@ spelling is regular enough that grapheme rules plus a short list of frequent wor
   the short-vowel context anyway, but `Chöre` and `Höfe` would need a lexicon.
 - **Loanwords are read as German** (`Computer` → `kɔmˈpuːtɐ`, `Chef` → `çɛf`).
 - **The plugin.** It reads Latin script as English in every project; German is in the web app only.
-- **Known misreadings:** `chs` is always `ks`, so `machst` and `nächste` are wrong, and `-ien` is one
-  syllable (`Australien`).
+- **Known misreadings:** `chs` is always `ks`, so `machst` and `nächste` are wrong; `-ien` is one
+  syllable (`Australien`); `ei` and `eu` are read as diphthongs across a prefix (`geimpft`,
+  `beurteilt`); a letter said by its name is skipped (`S-Bahn`).
 - **No scramble-test material in German yet.** The reference for the rules is Duden's
   *Das Aussprachewörterbuch* (7th ed., 2015) and Hall (1992), *Modern German Pronunciation*.
 - **No acoustic tuning.** The front end only supplies sounds, length and stress; unlike

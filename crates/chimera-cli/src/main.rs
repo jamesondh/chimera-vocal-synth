@@ -24,7 +24,7 @@ usage: chimera <command> [args] [--float]
   render german  <out> [text] [male|female|child]
   render song    [outdir] [male|female|child]
   render notes   <in.json> <out> [male|female|child] [--artic tracks.json] [--tele voice.tele]
-                 (melody file; midi <= 0 is a rest; \"lang\": \"tr\" or \"fi\" reads Latin-script lyrics as Turkish, Finnish or German;
+                 (melody file; midi <= 0 is a rest; \"lang\": \"tr\", \"fi\" or \"de\" reads Latin-script lyrics as Turkish, Finnish or German;
                  --artic also writes the articulators at 100 Hz)
   render beatbox [outdir] [preset name | pattern] [male|female|child] [bpm] [bars]
   render creature [creatureId] [outdir]

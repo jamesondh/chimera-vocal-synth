@@ -110,12 +110,12 @@ fn vowel_ipa(c: char, long: bool) -> &'static str {
 
 /// Whether the vowel at `i` is long: in an open syllable and before one consonant. German keeps a
 /// long vowel in an unstressed syllable too ("studieren" [ʃtuˈdiːʁən]); the frequent short words
-/// the rules would lengthen live in `WORDS`. An umlaut before `ch` is short ("Bücher"), where a
-/// plain vowel is long ("Buch").
+/// the rules would lengthen live in `WORDS`. Before `ch` only u is long ("Buch", but "sprechen",
+/// "machen", "Woche", "Bücher").
 fn is_long(w: &[char], i: usize, stressed: bool) -> bool {
     let vowel = w[i];
     // -ation keeps its a short ("Nation", "Station", "Information")
-    if vowel == 'a' && w[i..].iter().collect::<String>().starts_with("ation") {
+    if vowel == 'a' && w[i..].starts_with(&['a', 't', 'i', 'o', 'n']) {
         return false;
     }
     let mut k = i + 1;
@@ -136,8 +136,7 @@ fn is_long(w: &[char], i: usize, stressed: bool) -> bool {
             ('x', _) => (1, 2), // [ks]
             _ => (1, 1),
         };
-        if weight == 1 && step == 2 && w[k] == 'c' && "äöü".contains(vowel) {
-            // "Bücher", "Töchter": the umlaut plural keeps its vowel short
+        if weight == 1 && step == 2 && w[k] == 'c' && vowel != 'u' {
             return false;
         }
         run += weight;
@@ -182,11 +181,11 @@ fn stressed_vowel(w: &[char], vowels: &[usize]) -> Option<usize> {
     if n >= 2 && (word.ends_with("zig") || word.ends_with("ßig")) {
         return Some(n - 2);
     }
-    if n >= 2 && word.ends_with("tionen") {
+    if n >= 2 && word.ends_with("ionen") {
         return Some(n - 2);
     }
     // endings that take the stress themselves
-    for s in ["tion", "tät", "ismus", "ent", "ant", "iv", "ur", "al", "ei", "ie"] {
+    for s in ["ion", "tät", "ismus", "ent", "ant", "iv", "ur", "al", "ei", "ie"] {
         if n >= 2 && word.ends_with(s) {
             return Some(n - 1);
         }
@@ -195,10 +194,10 @@ fn stressed_vowel(w: &[char], vowels: &[usize]) -> Option<usize> {
 }
 
 /// Letters that are written as vowels and are none: the u of `qu` ("Quelle" [kvɛlə]) and the i of
-/// `tion`, a glide into the o ("Nation" [naˈtsi̯oːn], two syllables).
+/// `-ion`, a glide into the o ("Nation" [naˈtsi̯oːn], "Million", two syllables).
 fn is_glide(w: &[char], i: usize) -> bool {
     let after = |c: char| i > 0 && w[i - 1] == c;
-    (w[i] == 'u' && after('q')) || (w[i] == 'i' && after('t') && w[i + 1..].starts_with(&['o', 'n']))
+    (w[i] == 'u' && after('q')) || (w[i] == 'i' && "tlnsg".chars().any(after) && w[i + 1..].starts_with(&['o', 'n']))
 }
 
 /// Unstressed prefixes: the stress goes to the syllable after them.
@@ -213,7 +212,8 @@ const SEPARABLE: &[&str] = &["bei", "an", "auf", "aus", "ein", "ab", "vor", "zu"
 fn has_prefix(w: &[char], word: &str, vowels: &[usize]) -> bool {
     let Some(p) = PREFIXES.iter().find(|p| word.starts_with(**p)) else { return false };
     // the e of "Beispiel" and "Geige" belongs to its ei
-    if w.len() <= p.len() + 1 || vowel_grapheme(w, vowels[0]).is_some() {
+    // and the st of "erstmals", "Bestzeit" to their first syllable
+    if w.len() <= p.len() + 1 || vowel_grapheme(w, vowels[0]).is_some() || (w[p.len()..].starts_with(&['s', 't']) && !opens_syllable(w, p.len() + 2)) {
         return false;
     }
     match vowels {
@@ -221,19 +221,29 @@ fn has_prefix(w: &[char], word: &str, vowels: &[usize]) -> bool {
             let grapheme = vowel_grapheme(w, *v);
             let tail = &w[v + grapheme.map_or(1, |(l, _, _)| l)..];
             let weak = w[*v] == 'e' && grapheme.is_none();
-            *v >= p.len() && !tail.is_empty() && (!weak || tail[0] == 'h' || tail.len() >= 3)
+            *v >= p.len() && (!tail.is_empty() || grapheme.is_some()) && (!weak || tail[0] == 'h' || tail.len() >= 3 || matches!(tail, ['c', 'k'] | ['t', 'z']))
         }
         _ => vowels.len() >= 3,
     }
 }
 
+/// Whether an `st` before `i` can open a syllable: a vowel, r or l comes next ("Stein", "streng").
+fn opens_syllable(w: &[char], i: usize) -> bool {
+    w.get(i).is_some_and(|c| is_vowel_letter(*c) || matches!(c, 'r' | 'l'))
+}
+
 /// Whether a stem starts at `i`, so its `sp`/`st` is [ʃp]/[ʃt]: the start of the word, or after a
-/// prefix ("verstehen", "Beispiel", but not "gestern", "erste" or "einst").
+/// prefix or two ("verstehen", "Beispiel", "aufgestanden", but not "gestern", "erste" or "einst").
 fn stem_starts(w: &[char], i: usize, prefixed: bool) -> bool {
+    // no prefix or pair of them is longer
+    if i > 5 || !(i == 0 || opens_syllable(w, i + 2)) {
+        return i == 0;
+    }
     let before: String = w[..i].iter().collect();
     i == 0
         || (prefixed && PREFIXES.contains(&before.as_str()))
-        || (SEPARABLE.contains(&before.as_str()) && w[i + 2..].iter().any(|c| is_vowel_letter(*c)))
+        || SEPARABLE.contains(&before.as_str())
+        || (before.strip_suffix("ge").is_some_and(|b| SEPARABLE.contains(&b)) && !w[i..].starts_with(&['s', 't', 'e', 'r', 'n']))
 }
 
 /// The letter positions of the vowels (one per vowel grapheme).
@@ -266,7 +276,6 @@ fn letters_to_phones(w: &[char], stressed: Option<usize>) -> Vec<Phone> {
     let mut nv = 0usize;
     let mut i = 0;
     let n = w.len();
-    let mut last_vowel_letter: Option<char> = None;
     let vowels = vowel_positions(w);
     let prefixed = stressed == Some(1) && has_prefix(w, &w.iter().collect::<String>(), &vowels);
     let plain = |ipa, letter| Phone { ipa, syllable: None, length: None, dur: None, letter };
@@ -286,7 +295,6 @@ fn letters_to_phones(w: &[char], stressed: Option<usize>) -> Vec<Phone> {
         if is_vowel_letter(c) {
             let syl = nv;
             nv += 1;
-            last_vowel_letter = Some(c);
             let stressed_here = stressed == Some(syl);
             if let Some((len, ipa, long)) = vowel_grapheme(w, i) {
                 out.push(Phone { ipa, syllable: Some(syl), length: long.then_some(LONG_VOWEL), dur: None, letter: i });
@@ -322,11 +330,14 @@ fn letters_to_phones(w: &[char], stressed: Option<usize>) -> Vec<Phone> {
         }
         // ---------------------------------------------------------------- consonants
         // an h after a vowel is silent and lengthened it already ("sehen", "zehn")
-        if c == 'h' && i > 0 && is_vowel_letter(w[i - 1]) {
+        // unless it starts the stem after be- or ge- ("behalten")
+        if c == 'h' && i > 0 && is_vowel_letter(w[i - 1]) && !(prefixed && i == 2) {
             i += 1;
             // between vowels the h is silent too, and the vowel after it starts its own syllable
             continue;
         }
+        // aus-steigen: two s of two parts, not a doubled one
+        let seam = c == 's' && i == 2 && w.starts_with(&['a', 'u', 's', 's']) && (at(4, 'p') || at(4, 't')) && opens_syllable(w, 5);
         // consonant graphemes, longest first
         let (ipa, step, geminate) = if c == 't' && at(i + 1, 's') && at(i + 2, 'c') && at(i + 3, 'h') {
             ("tʃ", 4, false)
@@ -348,8 +359,8 @@ fn letters_to_phones(w: &[char], stressed: Option<usize>) -> Vec<Phone> {
             i += 1;
             continue;
         } else if c == 'c' && at(i + 1, 'h') {
-            // velar after a back vowel, palatal everywhere else
-            let back = last_vowel_letter.is_some_and(is_back_vowel);
+            // velar right after a back vowel ("Buch", "auch"), palatal everywhere else ("euch", "durch")
+            let back = i > 0 && is_back_vowel(w[i - 1]) && !(i > 1 && matches!((w[i - 2], w[i - 1]), ('e' | 'ä', 'u')));
             (if back { "x" } else { "ç" }, 2, false)
         } else if c == 'c' && at(i + 1, 'k') {
             ("k", 2, true)
@@ -367,7 +378,7 @@ fn letters_to_phones(w: &[char], stressed: Option<usize>) -> Vec<Phone> {
             ("ŋ", 1, false)
         } else if c == 'n' && at(i + 1, 'g') {
             ("ŋ", 2, false)
-        } else if c == 's' && at(i + 1, 's') {
+        } else if c == 's' && at(i + 1, 's') && !seam {
             ("s", 2, true)
         } else if c == 'ß' {
             ("s", 1, false)
@@ -409,7 +420,7 @@ fn letters_to_phones(w: &[char], stressed: Option<usize>) -> Vec<Phone> {
                 continue;
             }
             // a doubled consonant is one long consonant
-            let doubled = w.get(i + 1) == Some(&c) && "bdgklmnprstf".contains(c);
+            let doubled = !seam && w.get(i + 1) == Some(&c) && "bdgklmnprstf".contains(c);
             let dur = if doubled {
                 let inherent = phoneme(single, BodyMix::MALE).map(|d| d.dur).unwrap_or(0.08);
                 Some(GEMINATE * inherent)
@@ -426,7 +437,9 @@ fn letters_to_phones(w: &[char], stressed: Option<usize>) -> Vec<Phone> {
         } else {
             None
         };
-        out.push(Phone { ipa, syllable: None, length: None, dur, letter: i });
+        // Was-ser, Kat-ze: the second letter goes to the next syllable (but Brü-cke)
+        let letter = i + usize::from(geminate && c != 'c' && ipa != "pf");
+        out.push(Phone { ipa, syllable: None, length: None, dur, letter });
         i += step;
     }
     out
@@ -452,6 +465,8 @@ const WORDS: &[(&str, &str)] = &[
     ("drei", "dʁaɪ"), ("vier", "fiːɐ̯"), ("fünf", "fynf"), ("sechs", "zɛks"), ("sieben", "ˈziːbən"),
     ("acht", "axt"), ("neun", "nɔɪn"), ("zehn", "tseːn"),
     // Partizipien: die Vorsilbenregel greift erst ab drei Vokalen, und "ge" allein ist zu unsicher
+    ("hoch", "hoːx"), ("sprache", "ˈʃpʁaːxə"),
+    ("bequem", "bəˈkveːm"), ("bewegt", "bəˈveːkt"), ("belegt", "bəˈleːkt"),
     ("denn", "dɛn"), ("wenn", "vɛn"), ("gegen", "ˈgeːgən"),
     ("sagt", "zaːkt"), ("sagst", "zaːkst"), ("sagte", "ˈzaːktə"),
     ("gemacht", "gəˈmaxt"), ("gesagt", "gəˈzaːkt"), ("gesehen", "gəˈzeːən"),
@@ -486,10 +501,13 @@ fn exception(word: &str) -> Option<&'static str> {
 /// A consonant cluster that can start a German syllable (IPA).
 const ONSETS: &[&str] = &[
     "ʃpʁ", "ʃtʁ", "ʃpl", "ʃp", "ʃt", "ʃl", "ʃm", "ʃn", "ʃv", "ʃʁ", "ʃ",
-    "pf", "ts", "tsv", "tsj", "kv", "ks", "pʁ", "pl", "bʁ", "bl", "tʁ", "dʁ", "kʁ", "kl", "gʁ", "gl",
+    "pf", "ts", "tsv", "tsj", "lj", "nj", "zj", "sj", "gj", "kv", "pʁ", "pl", "bʁ", "bl", "tʁ", "dʁ", "kʁ", "kl", "gʁ", "gl",
     "fʁ", "fl", "kn", "gn", "pn", "ʃt", "t", "p", "k", "b", "d", "g", "f", "v", "z", "s", "m",
-    "n", "l", "ʁ", "h", "j", "ʔ",
+    "n", "l", "ʁ", "h", "j", "x", "ç", "ʔ",
 ];
+
+/// The longest of them, in sounds.
+const MAX_ONSET: usize = 3;
 
 fn is_german_onset(cluster: &[Segment]) -> bool {
     let s: String = cluster.iter().map(|c| c.ipa.as_str()).collect();
@@ -510,7 +528,7 @@ fn syllable_ranges(segs: &[Segment], nuclei: &[bool]) -> Vec<(usize, usize, usiz
         if let Some(&next) = vowels.get(k + 1) {
             let between = &segs[v + 1..next];
             let mut take = 0;
-            for len in (1..=between.len()).rev() {
+            for len in (1..=between.len().min(MAX_ONSET)).rev() {
                 if is_german_onset(&between[between.len() - len..]) {
                     take = len;
                     break;
@@ -581,7 +599,12 @@ fn sung_syllables(typed: &str) -> Vec<Syllable> {
     }
     let word: String = letters.iter().collect();
     let ruled = parsed_segments(&letters, stressed_vowel(&letters, &vowel_positions(&letters)));
-    let starts: Vec<usize> = syllable_ranges(&ruled.0, &ruled.2).iter().map(|&(a, _, _)| ruled.1[a]).collect();
+    let starts: Vec<usize> = syllable_ranges(&ruled.0, &ruled.2).iter().map(|&(a, _, _)| {
+        // a silent h between vowels is written with the second one (se-hen)
+        let at = ruled.1[a];
+        let h = at > 1 && is_vowel_letter(letters[at]) && letters[at - 1] == 'h' && is_vowel_letter(letters[at - 2]);
+        at - usize::from(h)
+    }).collect();
     let (segs, nuclei) = match exception(&word) {
         Some(ipa) => {
             let mut segs = super::ipa::tokenize_ipa(ipa);
