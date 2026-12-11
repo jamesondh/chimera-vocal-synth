@@ -4,8 +4,8 @@
  */
 import { create } from "zustand";
 import { inPlugin } from "../audio/pluginBridge.ts";
-import type { BodyMix } from "../wasm/types.ts";
-import { EnglishG2P, MandarinLexicon, finnishPhrases, turkishPhrases, type Lang, type Phrase } from "../wasm/engine.ts";
+import type { ArabicDialect, BodyMix } from "../wasm/types.ts";
+import { EnglishG2P, MandarinLexicon, finnishPhrases, textToPhrases, turkishPhrases, type Lang, type Phrase } from "../wasm/engine.ts";
 import { tokenizeIpa } from "../wasm/engine.ts";
 import { planPhrases, type Plan, type Segment } from "../wasm/engine.ts";
 import { engine } from "../audio/AudioEngine.ts";
@@ -92,11 +92,23 @@ export function speakPhrases(phrases: { segments: Segment[]; intonation?: "state
 }
 
 /** Say text: IPA, or words read as `lang` (English unless said). */
-export async function speakText(text: string, o: { ipa: boolean; lang?: Lang; body: BodyMix; rate: number; f0: number }): Promise<SpokenPlan | null> {
+export async function speakText(text: string, o: { ipa: boolean; lang?: Lang; dialect?: ArabicDialect; body: BodyMix; rate: number; f0: number }): Promise<SpokenPlan | null> {
   if (!text.trim()) return null;
+  const hasArabic = [...text].some((c) => {
+    const cp = c.codePointAt(0) ?? 0;
+    return (cp >= 0x0600 && cp <= 0x06ff) || (cp >= 0xfb50 && cp <= 0xfdff) || (cp >= 0xfe70 && cp <= 0xfeff);
+  });
   let phrases: Phrase[];
   if (o.ipa) phrases = ipaToPhrases(text);
   else if (o.lang === "tr") phrases = turkishPhrases(text);
+  else if (o.lang === "ar" && hasArabic) {
+    try {
+      await g2p.load();
+    } catch {
+      // dictionary unavailable: the letter-to-sound rules still work
+    }
+    phrases = textToPhrases(text, o.dialect);
+  }
   else if (o.lang === "fi") phrases = finnishPhrases(text);
   else {
     try {
@@ -107,7 +119,10 @@ export async function speakText(text: string, o: { ipa: boolean; lang?: Lang; bo
     phrases = g2p.toPhrases(text);
   }
   if (!phrases.length) return null;
-  return speakPhrases(phrases, { ...o, englishSpeech: o.ipa || (o.lang ?? "en") === "en" });
+  return speakPhrases(phrases, {
+    ...o,
+    englishSpeech: o.ipa || (o.lang ?? "en") === "en" || (o.lang === "ar" && !hasArabic),
+  });
 }
 
 export function stopSpeaking(): void {
