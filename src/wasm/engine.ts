@@ -174,6 +174,10 @@ export function textToPhrases(text: string, dialect: ArabicDialect = "msa"): Phr
   return call("arPhrases", { text, dialect });
 }
 
+export function finnishPhrases(text: string): Phrase[] {
+  return call("fiPhrases", { text });
+}
+
 // ------------------------------------------------------------------ planning
 
 export interface PlanOptions {

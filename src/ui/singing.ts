@@ -33,7 +33,7 @@ export const roll: { notes: RollNote[] } = { notes: [] };
 
 export const DEFAULT_LYRICS = "Hello there, I am a voice made of air.";
 /** the opening words in each language (choosing the other language swaps one for the other) */
-const DEFAULT_LYRICS_OF: Record<Lang, string> = { en: DEFAULT_LYRICS, tr: "Merhaba, ben havadan yapılmış bir sesim.", ar: "صَوْتٌ وَاضِحٌ يَتَحَرَّكُ فِي الْهَوَاءِ." };
+const DEFAULT_LYRICS_OF: Record<Lang, string> = { en: DEFAULT_LYRICS, tr: "Merhaba, ben havadan yapılmış bir sesim.", fi: "Hei, olen ilmasta tehty ääni.", ar: "صَوْتٌ وَاضِحٌ يَتَحَرَّكُ فِي الْهَوَاءِ." };
 
 /** sung when the lyrics are empty */
 const AH: Syllable = { text: "ah", onset: [], nucleus: { ipa: "ɑ", stress: 1 }, coda: [], wordEnd: true, phraseEnd: false };
@@ -83,7 +83,7 @@ function kept(): { lyrics: string; lang: Lang; arabicDialect: ArabicDialect; tun
     if (!k) return d;
     return {
       lyrics: typeof k.lyrics === "string" ? k.lyrics : d.lyrics,
-      lang: k.lang === "tr" || k.lang === "ar" ? k.lang : d.lang,
+      lang: k.lang === "tr" || k.lang === "fi" || k.lang === "ar" ? k.lang : d.lang,
       arabicDialect: k.arabicDialect === "egyptian" ? "egyptian" : d.arabicDialect,
       tune: TUNES.some((t) => t.id === k.tune) ? (k.tune as string) : d.tune,
       tempo: typeof k.tempo === "number" && k.tempo >= 0.5 && k.tempo <= 1.5 ? k.tempo : d.tempo,

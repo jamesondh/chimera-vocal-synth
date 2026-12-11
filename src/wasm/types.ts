@@ -206,7 +206,7 @@ export interface Plan {
 
 /** The language Latin-script words are read in: their script can't tell Turkish from English, so
  *  the player chooses (Rust's `syllables::Lang`). Hangul and Cyrillic go to their own front ends. */
-export type Lang = "en" | "tr" | "ar";
+export type Lang = "en" | "tr" | "fi" | "ar";
 
 export interface Phrase {
   segments: Segment[];
@@ -234,6 +234,8 @@ export interface Syllable {
   voiceLag?: number;
   /** in a song the consonants before this syllable's vowel take at most this share of the time since the vowel before, shortening in proportion. Unset: they keep their lengths */
   onsetShare?: number;
+  /** share of a sung falling/opening diphthong's held vowel spent on the off-glide (unset: 0.2) */
+  offglideShare?: number;
 }
 
 /** A bend of the pitch inside a sung note: `st` semitones, at its vowel's start or end, over `len` of the vowel (at most `max` s). */

@@ -14,7 +14,7 @@ use chimera::phonetics::sing::{self, MelismaOptions, NoteOnOptions, SongOptions,
 use chimera::phonetics::english::EnglishG2P;
 use chimera::phonetics::mandarin::MandarinLexicon;
 use chimera::phonetics::syllables::{Lang, lyrics_in_with_dialect};
-use chimera::phonetics::{Segment, Syllable, arabic, ipa, songs, turkish, vowel_data};
+use chimera::phonetics::{Segment, Syllable, arabic, finnish, ipa, songs, turkish, vowel_data};
 use chimera::voice::human_airway::HumanAirway;
 use serde_json::{Value, json};
 use std::cell::RefCell;
@@ -139,7 +139,9 @@ fn dispatch(st: &mut State, req: &Value) -> Res {
         "lyricsToSyllables" => to_json(&lyrics_in_with_dialect(&arg::<String>(req, "text")?, &st.g2p, &st.mandarin, arg::<Option<Lang>>(req, "lang")?.unwrap_or_default(), arg::<Option<arabic::ArabicDialect>>(req, "dialect")?.unwrap_or_default())),
         "arPhrases" => to_json(&arabic::text_to_phrases(&arg::<String>(req, "text")?, &st.g2p, arg::<Option<arabic::ArabicDialect>>(req, "dialect")?.unwrap_or_default())),
         // Turkish needs no dictionary: its spelling rules are the G2P
+        // Turkish and Finnish need no dictionary: their spelling rules are the G2P
         "trPhrases" => to_json(&turkish::to_phrases(&arg::<String>(req, "text")?)),
+        "fiPhrases" => to_json(&finnish::to_phrases(&arg::<String>(req, "text")?)),
         // ---------------------------------------------------------------- creatures
         "creaturePreview" => {
             let id: String = arg(req, "id")?;

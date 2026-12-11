@@ -26,7 +26,7 @@ struct Glyph {
 }
 
 pub fn is_letter(c: char) -> bool {
-    matches!(c, '\u{0621}'..='\u{063A}' | '\u{0641}'..='\u{064A}' | '\u{0671}')
+    matches!(c, '\u{0621}'..='\u{063A}' | '\u{0641}'..='\u{064A}' | '\u{0671}' | '\u{FEF5}'..='\u{FEFC}')
 }
 
 fn is_mark(c: char) -> bool {
@@ -41,9 +41,8 @@ fn continues(c: char) -> bool {
     is_letter(c) || is_mark(c) || c == '\u{0640}'
 }
 
-fn glyphs(word: &str) -> Vec<Glyph> {
-    let mut out: Vec<Glyph> = Vec::new();
-    let word = word
+fn normalize_arabic_forms(word: &str) -> String {
+    word
         .replace('\u{FEF5}', "\u{0644}\u{0622}")
         .replace('\u{FEF6}', "\u{0644}\u{0622}")
         .replace('\u{FEF7}', "\u{0644}\u{0623}")
@@ -51,7 +50,12 @@ fn glyphs(word: &str) -> Vec<Glyph> {
         .replace('\u{FEF9}', "\u{0644}\u{0625}")
         .replace('\u{FEFA}', "\u{0644}\u{0625}")
         .replace('\u{FEFB}', "\u{0644}\u{0627}")
-        .replace('\u{FEFC}', "\u{0644}\u{0627}");
+        .replace('\u{FEFC}', "\u{0644}\u{0627}")
+}
+
+fn glyphs(word: &str) -> Vec<Glyph> {
+    let mut out: Vec<Glyph> = Vec::new();
+    let word = normalize_arabic_forms(word);
     for c in word.chars() {
         if c == '\u{0640}' {
             continue;
@@ -141,7 +145,7 @@ fn article_lam_index(gs: &[Glyph]) -> Option<usize> {
         if gs[i].vowel.is_some() || gs[i].sukun || gs[i].shadda {
             return false;
         }
-        if gs[i].letter != '\u{0644}' || !gs.get(i + 1).is_some_and(|g| is_sun_letter(g.letter)) {
+        if gs[i].letter != '\u{0644}' || !gs.get(i + 1).is_some_and(|g| is_letter(g.letter)) {
             return false;
         }
         let Some(alif) = i.checked_sub(1) else { return false };
@@ -199,7 +203,7 @@ pub fn word_segments(word: &str, dialect: ArabicDialect) -> Vec<Segment> {
             && matches!(g.letter, '\u{0648}' | '\u{064A}')
             && next.is_none();
         let article_lam = article == Some(i);
-        let sun_assimilated = article == i.checked_sub(1) && is_sun_letter(g.letter);
+        let sun_assimilated = i > 0 && article == Some(i - 1) && is_sun_letter(g.letter);
         if article_lam {
             continue;
         }
@@ -218,6 +222,7 @@ pub fn word_segments(word: &str, dialect: ArabicDialect) -> Vec<Segment> {
             consonant(g.letter, dialect)
         };
         let c = if final_unmarked_glide { None } else { c };
+        let vowel_before = out.last().is_some_and(is_vowel_segment);
 
         if let Some(ipa) = c {
             let doubled = g.shadda || sun_assimilated;
@@ -229,16 +234,30 @@ pub fn word_segments(word: &str, dialect: ArabicDialect) -> Vec<Segment> {
             });
         }
 
+        if !vowelled && g.vowel.is_none() && matches!(g.letter, '\u{0648}' | '\u{064A}') && c.is_some()
+            && !vowel_before
+            && next.is_some()
+        {
+            push_vowel(&mut out, "a", false, 0);
+        }
+
         if final_unmarked_glide {
             push_vowel(&mut out, if g.letter == '\u{0648}' { "u" } else { "i" }, true, 0);
             continue;
         }
         let mut vowel = g.vowel.or(hamza_alif_vowel);
         let mut long = false;
-        if g.letter == '\u{0627}' && previous == Some('\u{0648}') && next != Some('\u{0644}') {
+        if g.letter == '\u{0627}' && previous == Some('\u{0648}') && matches!(next, None | Some('\u{0644}')) {
             continue;
         }
         if g.letter == 'ا' || g.letter == 'آ' || g.letter == 'ى' || g.letter == 'ٱ' {
+            if article == Some(i + 1) {
+                if previous == Some('\u{0648}') || out.last().is_some_and(is_vowel_segment) {
+                    continue;
+                }
+                push_vowel(&mut out, "a", false, 0);
+                continue;
+            }
             if g.letter == 'ا' && previous.is_some_and(|_| gs[i - 1].tanwin) {
                 // In common spelling the supporting alif follows the tanwin-bearing consonant;
                 // the preceding glyph already supplied the vowel and final /n/.
@@ -249,6 +268,8 @@ pub fn word_segments(word: &str, dialect: ArabicDialect) -> Vec<Segment> {
             }
             if let Some(v) = g.vowel {
                 push_vowel(&mut out, v, false, 0);
+            } else if g.letter == '\u{0622}' {
+                push_vowel(&mut out, "a", true, 0);
             } else if i == 0 && next == Some('ل') {
                 push_vowel(&mut out, "a", false, 0);
             } else if out
@@ -341,15 +362,23 @@ pub fn word_segments(word: &str, dialect: ArabicDialect) -> Vec<Segment> {
         .map(|(i, _)| i)
         .collect();
     if let Some(&last) = vowels.last() {
-        let is_heavy = |index: usize| {
-            if out[index].dur.is_some() {
-                return true;
+        let coda_len = |index: usize| {
+            let run = out[index + 1..]
+                .iter()
+                .take_while(|s| !is_vowel_segment(s))
+                .count();
+            if out[index + 1 + run..].iter().any(is_vowel_segment) {
+                run.saturating_sub(1)
+            } else {
+                run
             }
-            let Some(next) = out.get(index + 1) else { return false };
-            !is_vowel_segment(next)
-                && out.get(index + 2).is_none_or(|after| !is_vowel_segment(after))
         };
-        let stress = if is_heavy(last) {
+        let is_heavy = |index: usize| out[index].dur.is_some() || coda_len(index) >= 1;
+        let is_superheavy = |index: usize| {
+            let coda = coda_len(index);
+            (out[index].dur.is_some() && coda >= 1) || coda >= 2
+        };
+        let stress = if is_superheavy(last) {
             last
         } else if vowels.len() > 1 && is_heavy(vowels[vowels.len() - 2]) {
             vowels[vowels.len() - 2]
@@ -384,7 +413,8 @@ pub fn word_segments(word: &str, dialect: ArabicDialect) -> Vec<Segment> {
 
 fn spelling_parts(word: &str, count: usize) -> Vec<String> {
     let mut graphemes: Vec<(char, String)> = Vec::new();
-    for c in word.chars() {
+    let normalized = normalize_arabic_forms(word);
+    for c in normalized.chars() {
         if is_mark(c) {
             if let Some((_, g)) = graphemes.last_mut() {
                 g.push(c);
@@ -419,6 +449,7 @@ fn spelling_parts(word: &str, count: usize) -> Vec<String> {
                 _ => false,
             };
             let long_vowel = matches!(letter, 'ا' | 'أ' | 'إ' | 'آ' | 'ٱ' | 'ى')
+                && !(i == 0 && graphemes.get(1).is_some_and(|g| g.0 == 'ل'))
                 || (!has_vocalization && matches!(letter, 'و' | 'ي') && i > 0);
             (has_vowel_mark || (long_vowel && !is_mater)).then_some(i)
         })

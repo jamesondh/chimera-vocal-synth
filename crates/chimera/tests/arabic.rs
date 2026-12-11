@@ -261,3 +261,20 @@ fn arabic_digits_use_the_same_number_rule_as_ascii_digits() {
     let words: Vec<String> = phrases.into_iter().flat_map(|p| p.words).collect();
     assert!(words.iter().any(|w| w == "twelve"));
 }
+
+#[test]
+fn review_words_keep_vowels_and_article_alif() {
+    assert_eq!(ipa(&arabic::word_segments("\u{064A}\u{0648}\u{0645}", ArabicDialect::Msa)), ["j", "a", "w", "m"]);
+    assert_eq!(ipa(&arabic::word_segments("\u{0622}\u{0643}\u{064F}\u{0644}\u{064F}", ArabicDialect::Msa)), ["ʔ", "a", "k", "u", "l", "u"]);
+    assert_eq!(ipa(&arabic::word_segments("\u{0647}\u{064E}\u{0648}\u{064E}\u{0627}\u{0621}", ArabicDialect::Msa)), ["h", "a", "w", "a", "ʔ"]);
+    assert_eq!(ipa(&arabic::word_segments("\u{0648}\u{064E}\u{0627}\u{0644}\u{0634}\u{064E}\u{0651}\u{0645}\u{0652}\u{0633}\u{064F}", ArabicDialect::Msa)), ["w", "a", "ʃ", "a", "m", "s", "u"]);
+    let lam_alif = lyrics_in_with_dialect("\u{FEFB}", &EnglishG2P::new(), &MandarinLexicon::new(), Lang::Ar, ArabicDialect::Msa);
+    assert!(!lam_alif.is_empty());
+}
+
+#[test]
+fn final_superheavy_only_wins_over_a_heavy_penult() {
+    let maktab = arabic::word_segments("\u{0645}\u{064E}\u{0643}\u{0652}\u{062A}\u{064E}\u{0628}", ArabicDialect::Msa);
+    let stressed = maktab.iter().position(|s| s.stress == Some(1));
+    assert_eq!(stressed, maktab.iter().position(|s| s.ipa == "a"));
+}

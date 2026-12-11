@@ -19,6 +19,7 @@ use super::japanese::Japanese;
 use super::korean::Korean;
 use super::mandarin::{Mandarin, MandarinLexicon, Pinyin};
 use super::russian::Russian;
+use super::finnish::Finnish;
 use super::turkish::Turkish;
 use super::planner::is_vowel;
 use super::{Segment, Syllable};
@@ -292,7 +293,7 @@ pub fn read_lyrics(text: &str, front_ends: &[&dyn FrontEnd]) -> Vec<Syllable> {
     let mut out: Vec<Syllable> = Vec::new();
     // the word before this one and its front end, within a phrase
     let mut prev: Option<(usize, String)> = None;
-    for tok in lyric_tokens(&text.replace('’', "'"), front_ends) {
+    for tok in lyric_tokens(&super::english::normalize_apostrophes(text), front_ends) {
         match tok {
             Token::Mark(c) if is_lyric_punct(c) => {
                 prev = None;
@@ -302,7 +303,7 @@ pub fn read_lyrics(text: &str, front_ends: &[&dyn FrontEnd]) -> Vec<Syllable> {
             }
             Token::Mark(_) => {
                 if let Some(prev) = out.last() {
-                    let s = Syllable { text: "~".into(), onset: vec![], nucleus: prev.nucleus.clone(), coda: vec![], melisma: Some(true), word_end: prev.word_end, phrase_end: false, ..Default::default() };
+                    let s = Syllable { text: "~".into(), onset: vec![], nucleus: prev.nucleus.clone(), coda: vec![], melisma: Some(true), word_end: prev.word_end, phrase_end: false, offglide_share: prev.offglide_share, ..Default::default() };
                     out.push(s);
                 }
             }
@@ -344,13 +345,14 @@ pub enum Lang {
     En,
     Tr,
     Ar,
+    Fi,
 }
 
 /// Lyrics → sung syllables through every built-in front end, with Latin script read as `lang`:
 /// pinyin (only words with tones; before the Latin-script language, which shares its alphabet),
-/// English (`g2p`) or Turkish, Korean, Russian, Japanese kana, and Mandarin with its lexicon
-/// (empty: Han characters are skipped). The one list the app, the wasm engine and the CLI all read
-/// lyrics through, so a new front end can't be missing from one of them.
+/// English (`g2p`), Turkish or Finnish, Korean, Russian, Japanese kana, and Mandarin with its
+/// lexicon (empty: Han characters are skipped). The one list the app, the wasm engine and the CLI
+/// all read lyrics through, so a new front end can't be missing from one of them.
 pub fn lyrics_in(text: &str, g2p: &impl WordSource, zh: &MandarinLexicon, lang: Lang) -> Vec<Syllable> {
     lyrics_in_with_dialect(text, g2p, zh, lang, ArabicDialect::default())
 }
@@ -366,8 +368,12 @@ pub fn lyrics_in_with_dialect(
     let english = English(g2p);
     let latin: &dyn FrontEnd = match lang {
         Lang::Tr => &Turkish,
+        Lang::Fi => &Finnish,
         Lang::En | Lang::Ar => &english,
     };
     let front_ends: [&dyn FrontEnd; 7] = [&Pinyin, latin, &Korean, &Russian, &Japanese, &Mandarin(zh), &arabic];
-    read_lyrics(text, &front_ends)
+    let input = super::finnish::normalize_nfc(text);
+    let mut out = read_lyrics(&input, &front_ends);
+    if lang == Lang::Fi { super::finnish::adjust_boundaries(&mut out); }
+    out
 }
