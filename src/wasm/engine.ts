@@ -177,6 +177,21 @@ export function finnishPhrases(text: string): Phrase[] {
   return call("fiPhrases", { text });
 }
 
+/**
+ * Mandarin text → phrases of segments, each syllable's tone on its vowel: Han characters (once the
+ * lexicon is loaded, see MandarinLexicon), toned pinyin, and English words through the page's
+ * dictionary (crates/chimera/src/phonetics/mandarin.rs).
+ */
+export function mandarinPhrases(text: string): Phrase[] {
+  return call("zhPhrases", { text });
+}
+
+/** Whether Speak reads `text` as Mandarin: it has Han characters or a word of toned pinyin (routed by
+ *  script, as Sing reads lyrics; the language chips only say what plain Latin script is). */
+export function isMandarinText(text: string): boolean {
+  return call("zhText", { text });
+}
+
 // ------------------------------------------------------------------ planning
 
 export interface PlanOptions {
