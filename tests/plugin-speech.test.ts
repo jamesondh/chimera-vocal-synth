@@ -11,8 +11,8 @@ await initEngine();
 // Stub playback so the speech entry points can run without the worklet bundler.
 let clock = 0;
 mock.module("../src/audio/AudioEngine.ts", () => ({ engine: { onPlanned: () => () => undefined, voiceClock: () => clock, schedule: () => 1 } }));
-const { EnglishG2P, planPhrases } = await import("../src/wasm/engine.ts");
-const { followSpoken, spokenWordNow, currentPlan, speakText } = await import("../src/ui/speech.ts");
+const { EnglishG2P, finnishPhrases, planPhrases, turkishPhrases } = await import("../src/wasm/engine.ts");
+const { followSpoken, spokenWordNow, currentPlan, speakText, transcribe } = await import("../src/ui/speech.ts");
 const { wordSpans } = await import("../src/ui/words.ts");
 
 const g2p = new EnglishG2P();
@@ -92,4 +92,38 @@ test("Speak keeps the weak vowel and unaspirated coda in IPA without a phrase se
   const aspiration = plan.gestures.filter((g) => g.label === "aspiration").map((g) => g.targets.abduction);
   expect({ vowelMs: Math.round((vowel.t1 - vowel.t0) * 1000), aspiration })
     .toEqual({ vowelMs: 100, aspiration: [0.22, 0.36] });
+});
+
+test("Speak keeps Turkish and Finnish for Latin runs beside Arabic", async () => {
+  const options = { ipa: false, body: { female: 0, child: 0 }, rate: 1, f0: 200 };
+  const tr = await speakText("çok güzel كَتَبَ", { ...options, lang: "tr" });
+  const trLatin = turkishPhrases("çok güzel").flatMap((p) => p.segments.map((s) => s.ipa));
+  expect(tr?.plan.segments.slice(0, trLatin.length).map((s) => s.ipa)).toEqual(trLatin);
+
+  const fi = await speakText("hyvää yötä كَتَبَ", { ...options, lang: "fi" });
+  expect(fi?.transcription.startsWith(transcribe(finnishPhrases("hyvää yötä")))).toBe(true);
+});
+
+test("Speak routes Arabic letters through Rust and leaves Arabic punctuation and marks to the selected language", async () => {
+  const options = { ipa: false, body: { female: 0, child: 0 }, rate: 1, f0: 200, lang: "tr" as const };
+  const base = await speakText("çok güzel", options);
+  for (const suffix of ["﴿", "ﱠ"]) {
+    const withNonLetter = await speakText(`çok güzel ${suffix}`, options);
+    expect(withNonLetter?.plan.segments.map((s) => s.ipa)).toEqual(base?.plan.segments.map((s) => s.ipa));
+  }
+
+  const borrowed = await speakText("پُپْ گُگُ", { ...options, lang: "ar" });
+  expect(borrowed?.plan.segments.map((s) => s.ipa)).toContain("p");
+  expect(borrowed?.plan.segments.map((s) => s.ipa)).toContain("g");
+});
+
+test("Arabic elsewhere in an English Speak line does not change English timing", async () => {
+  const options = { ipa: false, body: { female: 0, child: 0 }, rate: 1, f0: 200, lang: "en" as const };
+  const solo = await speakText("potato.", options);
+  const mixed = await speakText("potato. كَتَبَ", options);
+  const firstVowelMs = (p: NonNullable<typeof solo>) => {
+    const vowel = p.plan.segments.find((s) => s.stress !== undefined)!;
+    return Math.round((vowel.t1 - vowel.t0) * 1000);
+  };
+  expect(firstVowelMs(mixed!)).toBe(firstVowelMs(solo!));
 });

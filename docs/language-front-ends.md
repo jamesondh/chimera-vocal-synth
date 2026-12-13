@@ -34,6 +34,7 @@ Korean and Mandarin need (`ɕ ʑ tɕ dʑ tʂ dʐ ɥ`, step 3), aspiration as the
 | Latin with tones | Mandarin as pinyin | nothing (checked against Mandarin's 411 syllables) | `phonetics/mandarin.rs` (`Pinyin`) |
 | Latin, when chosen | Turkish | nothing: spelling rules, stress by rule ([turkish.md](turkish.md)) | `phonetics/turkish.rs` |
 | Latin, when chosen | Finnish | nothing: phonemic spelling rules, initial stress ([finnish.md](finnish.md)) | `phonetics/finnish.rs` |
+| Arabic | Arabic | tashkīl where needed; otherwise rule-based short-vowel guesses | `phonetics/arabic.rs` |
 
 The router (`read_lyrics` in `syllables.rs`) sends each word to the front end whose script it is
 in, so a line can mix them (`我爱你 hello 빵야 nǐhǎo`). It also handles what every language
@@ -43,6 +44,15 @@ phrase punctuation (ASCII and full-width `，。！？`) and word ends.
 Script can't tell Latin-script languages apart, so the player chooses which front end reads Latin
 script: English unless Turkish or Finnish is chosen (`Lang` in `syllables.rs`; EN/TR/FI in Speak
 and Sing). Toned pinyin and the other scripts are routed as before whichever is chosen.
+
+In the browser's Speak, Rust routes each Arabic word through the Arabic reader and each Latin run
+through the selected English, Turkish or Finnish reader; its Arabic-letter predicate is shared with
+Sing. Speak in the audio plug-in still reads English or IPA only. Arabic digits are normalized
+before number expansion and spoken by the selected Latin reader (English when AR is selected);
+Sing does not expand digits into number words. Arabic words are read separately, so connected
+speech does not drop the article's alif across a word boundary. Written vowel marks are honored,
+but unmarked letters in partly vowelled text still use the same context guesses as unmarked text; add
+the marks on letters where the intended short vowels matter.
 
 Pinyin and English share the Latin alphabet, so a front end may **decline** a word it scanned
 (`FrontEnd::claims`). The others then read that word as they would without it, and the one that
@@ -359,6 +369,8 @@ exactly as before, and no built-in front end writes one now: Mandarin's tones we
 its listener chose the melody as written (above).
 
 ## Adding a language
+
+Arabic vowel marks are needed for a good reading; unvowelled text uses a conservative short-/a/ fallback.
 
 1. **Map its sounds onto the inventory.** Add missing ones between their neighbours, as
    `ɕ ʑ tɕ dʑ tʂ dʐ ɥ` were, and let `chimera calibrate consonants` set a fricative's constriction:
