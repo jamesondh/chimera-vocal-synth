@@ -10,7 +10,7 @@
 import { create } from "zustand";
 import { engine } from "../audio/AudioEngine.ts";
 import { inPlugin, setParam } from "../audio/pluginBridge.ts";
-import { g2p, zh } from "./speech.ts";
+import { de, g2p, zh } from "./speech.ts";
 import { hasHan, lyricsToSyllables, type Lang, type Syllable } from "../wasm/engine.ts";
 import { planSong, planNoteOn, planNoteOff, planMelisma } from "../wasm/engine.ts";
 import { EXHALE_LABEL } from "../wasm/engine.ts";
@@ -33,7 +33,7 @@ export const roll: { notes: RollNote[] } = { notes: [] };
 
 export const DEFAULT_LYRICS = "Hello there, I am a voice made of air.";
 /** the opening words in each language (choosing the other language swaps one for the other) */
-const DEFAULT_LYRICS_OF: Record<Lang, string> = { en: DEFAULT_LYRICS, tr: "Merhaba, ben havadan yapılmış bir sesim.", fi: "Hei, olen ilmasta tehty ääni." };
+const DEFAULT_LYRICS_OF: Record<Lang, string> = { en: DEFAULT_LYRICS, tr: "Merhaba, ben havadan yapılmış bir sesim.", fi: "Hei, olen ilmasta tehty ääni.", de: "Guten Abend, ich bin eine Stimme aus Luft." };
 
 /** sung when the lyrics are empty */
 const AH: Syllable = { text: "ah", onset: [], nucleus: { ipa: "ɑ", stress: 1 }, coda: [], wordEnd: true, phraseEnd: false };
@@ -81,7 +81,7 @@ function kept(): { lyrics: string; lang: Lang; tune: string; tempo: number; key:
     if (!k) return d;
     return {
       lyrics: typeof k.lyrics === "string" ? k.lyrics : d.lyrics,
-      lang: k.lang === "tr" || k.lang === "fi" ? k.lang : d.lang,
+      lang: k.lang === "tr" || k.lang === "fi" || k.lang === "de" ? k.lang : d.lang,
       tune: TUNES.some((t) => t.id === k.tune) ? (k.tune as string) : d.tune,
       tempo: typeof k.tempo === "number" && k.tempo >= 0.5 && k.tempo <= 1.5 ? k.tempo : d.tempo,
       key: typeof k.key === "number" && Math.abs(k.key) <= 12 ? Math.round(k.key) : d.key,
@@ -124,6 +124,7 @@ export const useSing = create<SingState>((set, get) => ({
     // the other language's opening words give way to this one's
     const lyrics = s.lyrics === DEFAULT_LYRICS_OF[s.lang] ? DEFAULT_LYRICS_OF[lang] : s.lyrics;
     set({ lang, lyrics, syllables: lyricsToSyllables(lyrics, lang), cursor: 0 });
+    if (lang === "de" && !de.loaded) ensureDictionary();
   },
   setCursor: (i) => {
     const index = Math.max(0, Math.min(i, Math.max(0, get().syllables.length - 1)));
@@ -170,7 +171,8 @@ useSing.subscribe((s, p) => {
 
 /**
  * Load what the lyrics' front ends need (the pronouncing dictionary; the Mandarin lexicon when there
- * are Han characters), then re-read the lyrics with it (the cursor stays).
+ * are Han characters; the German lexicon when the words are German), then re-read the lyrics with it
+ * (the cursor stays).
  */
 export function ensureDictionary(): void {
   // in the plugin Rust reads the lyrics, with its own copy of the dictionary
@@ -178,6 +180,7 @@ export function ensureDictionary(): void {
   const needs: Promise<void>[] = [];
   if (!g2p.loaded) needs.push(g2p.load());
   if (!zh.loaded && hasHan(useSing.getState().lyrics)) needs.push(zh.load());
+  if (!de.loaded && useSing.getState().lang === "de") needs.push(de.load());
   if (!needs.length) return;
   // a failed load leaves the rest working (letter-to-sound rules for English)
   void Promise.allSettled(needs).then(() => {
@@ -421,6 +424,7 @@ export async function playTune(id: string, body: BodyMix, ready?: () => Promise<
       // letter-to-sound rules
     }
   if (hasHan(useSing.getState().lyrics)) await zh.load().catch(() => {});
+  if (useSing.getState().lang === "de") await de.load().catch(() => {});
   if (token !== demoToken) return false;
   const st = useSing.getState();
   // read again: the dictionary may have arrived since the words were typed

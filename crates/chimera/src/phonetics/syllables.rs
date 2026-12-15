@@ -19,6 +19,8 @@ use super::korean::Korean;
 use super::mandarin::{Mandarin, MandarinLexicon, Pinyin};
 use super::russian::Russian;
 use super::finnish::Finnish;
+use super::german::German;
+use super::german_lexicon::GermanLexicon;
 use super::turkish::Turkish;
 use super::planner::is_vowel;
 use super::{Segment, Syllable};
@@ -344,6 +346,7 @@ pub enum Lang {
     En,
     Tr,
     Fi,
+    De,
 }
 
 /// Lyrics → sung syllables through every built-in front end, with Latin script read as `lang`:
@@ -352,9 +355,15 @@ pub enum Lang {
 /// lexicon (empty: Han characters are skipped). The one list the app, the wasm engine and the CLI
 /// all read lyrics through, so a new front end can't be missing from one of them.
 pub fn lyrics_in(text: &str, g2p: &impl WordSource, zh: &MandarinLexicon, lang: Lang) -> Vec<Syllable> {
+    lyrics_in_with(text, g2p, zh, &GermanLexicon::new(), lang)
+}
+
+/// [`lyrics_in`] with German read through its lexicon (`de`) first.
+pub fn lyrics_in_with(text: &str, g2p: &impl WordSource, zh: &MandarinLexicon, de: &GermanLexicon, lang: Lang) -> Vec<Syllable> {
     match lang {
         Lang::En => read_lyrics(text, &[&Pinyin, &English(g2p), &Korean, &Russian, &Japanese, &Mandarin(zh)]),
         Lang::Tr => read_lyrics(text, &[&Pinyin, &Turkish, &Korean, &Russian, &Japanese, &Mandarin(zh)]),
+        Lang::De => read_lyrics(&super::german::compose(text), &[&Pinyin, &German(de), &Korean, &Russian, &Japanese, &Mandarin(zh)]),
         Lang::Fi => {
             let nfc = super::finnish::normalize_nfc(text);
             let mut out = read_lyrics(&nfc, &[&Pinyin, &Finnish, &Korean, &Russian, &Japanese, &Mandarin(zh)]);
