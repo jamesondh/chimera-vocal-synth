@@ -227,3 +227,18 @@ fn a_declined_word_goes_to_the_next_front_end_and_nothing_is_lost() {
     let texts: Vec<String> = read_lyrics("MIXed", &[&Shouting, &English(&g2p)]).into_iter().map(|s| s.text).collect();
     assert!(texts.iter().all(|t| !t.starts_with('!')), "{texts:?}");
 }
+
+#[test]
+fn korean_demo_song_reads_one_syllable_per_note() {
+    use chimera::phonetics::songs::DEMO_SONGS;
+    let song = DEMO_SONGS.iter().find(|s| s.name == "아리랑").expect("the Korean demo song");
+    let syls = lyrics_to_syllables(song.lyrics, &word);
+    assert_eq!(syls.len(), song.notes.len());
+    assert_eq!(syls.iter().filter(|s| s.melisma == Some(true)).count(), 3);
+    assert_eq!(syls.iter().filter(|s| s.phrase_end).count(), 4);
+    // phonological rules across the verse: liaison (넘어, 님은), nasalisation (십리), tensing (못가서)
+    assert_eq!(sung("넘어간다"), "nʌ.mʌ.gan.da");
+    assert_eq!(sung("님은"), "ni.mɯn");
+    assert_eq!(sung("십리도"), "ɕim.ni.do");
+    assert_eq!(sung("못가서"), "mot.k˭a.sʌ");
+}
