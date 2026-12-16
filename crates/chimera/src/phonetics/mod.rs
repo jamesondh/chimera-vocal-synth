@@ -66,6 +66,11 @@ pub struct Segment {
     /// vowel said with them part-open (IPA combining diaeresis below); None or false: modal
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub breathy: Option<bool>,
+    /// tense ("fortis") phonation: a voiceless stop, affricate or fricative said with the larynx
+    /// constricted and raised and the folds snapping shut at the release, so the vowel starts
+    /// pressed, with no breathy tail (Korean ㄲ ㄸ ㅃ ㅉ ㅆ; IPA extensions' ͈); None or false: plain
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tense: Option<bool>,
     /// a vowel that is a glide off the vowel before it: reached over this long (s) while that vowel
     /// lets go over the glide's own length, so the two are one movement, not two held targets;
     /// None: a vowel of its own

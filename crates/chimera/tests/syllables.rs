@@ -73,13 +73,14 @@ fn a_lone_hold_before_punctuation_still_holds() {
 }
 
 /// Each syllable as onset+nucleus+coda IPA, joined with "."; a stop's aspiration, when its front end
-/// decides it, as ʰ (aspirated) or ˭ (unaspirated)
+/// decides it, as ʰ (aspirated) or ˭ (unaspirated), and ͈ for a tense one (unaspirated, stiff larynx)
 fn sung(text: &str) -> String {
     // aspiration with its length when the front end gives one: ʰ45 (45 ms), ʰ90
     let marked = |segs: &[Segment]| {
         segs.iter()
             .map(|s| {
                 let asp = match (s.aspirated, s.vot) {
+                    _ if s.tense == Some(true) => "\u{348}".into(),
                     (Some(true), Some(v)) => format!("ʰ{}", (v * 1000.0).round()),
                     (Some(true), None) => "ʰ".into(),
                     (Some(false), _) => "˭".into(),
@@ -94,14 +95,14 @@ fn sung(text: &str) -> String {
 
 #[test]
 fn korean_step_stem_keeps_p_before_consonants_and_l_before_h() {
-    for (text, expected) in [("밟다", "pʰ45ap.t˭a"), ("밟고", "pʰ45ap.k˭o"), ("밟는", "pʰ45am.nɯn"), ("밟히다", "pʰ45al.pʰ90i.da")] {
+    for (text, expected) in [("밟다", "pʰ45ap.t͈a"), ("밟고", "pʰ45ap.k͈o"), ("밟는", "pʰ45am.nɯn"), ("밟히다", "pʰ45al.pʰ90i.da")] {
         assert_eq!(sung(text), expected, "{text}");
     }
 }
 
 #[test]
 fn korean_stem_exceptions_preserve_liaison_and_unrelated_clusters() {
-    for (text, expected) in [("읽다", "ik.t˭a"), ("읽어", "il.gʌ"), ("닭고기", "tʰ45ak.k˭o.gi"), ("밟아", "pʰ45al.ba"), ("넓어", "nʌl.bʌ"), ("여덟", "jʌ.dʌl")] {
+    for (text, expected) in [("읽다", "ik.t͈a"), ("읽어", "il.gʌ"), ("닭고기", "tʰ45ak.k͈o.gi"), ("밟아", "pʰ45al.ba"), ("넓어", "nʌl.bʌ"), ("여덟", "jʌ.dʌl")] {
         assert_eq!(sung(text), expected, "{text}");
     }
     let syllables = lyrics_to_syllables("읽고 밟히다", &word);
@@ -112,22 +113,22 @@ fn korean_stem_exceptions_preserve_liaison_and_unrelated_clusters() {
 
 #[test]
 fn hangul_sings_one_syllable_per_block_with_korean_sound_rules() {
-    assert_eq!(sung("빵야"), "p˭aŋ.ja"); // ㅇ coda stays; tense ㅃ is voiceless and unaspirated
+    assert_eq!(sung("빵야"), "p͈aŋ.ja"); // ㅇ coda stays; tense ㅃ is voiceless and unaspirated
     assert_eq!(sung("먹어"), "mʌ.gʌ"); // a coda moves onto a silent ㅇ, voiced between vowels
     assert_eq!(sung("좋아"), "tɕʰ45o.a"); // ㅎ drops before a vowel; ㅈ is alveolo-palatal
     assert_eq!(sung("좋다"), "tɕʰ45o.tʰ90a"); // ㅎ + ㄷ aspirates
     assert_eq!(sung("국물"), "kʰ45uŋ.mul"); // nasalisation
-    assert_eq!(sung("신라"), "ɕil.la"); // ㄴ + ㄹ is [ll]; ㅅ before i is [ɕ]
+    assert_eq!(sung("신라"), "ɕʰil.la"); // ㄴ + ㄹ is [ll]; ㅅ before i is [ɕ]
     assert_eq!(sung("없는"), "ʌm.nɯn"); // a two-letter coda simplifies, then nasalises
-    assert_eq!(sung("학교"), "hak.k˭jo"); // tensing after an obstruent coda
-    assert_eq!(sung("사랑해"), "sa.ɾaŋ.ɦɛ");
+    assert_eq!(sung("학교"), "hak.k͈jo"); // tensing after an obstruent coda
+    assert_eq!(sung("사랑해"), "sʰa.ɾaŋ.ɦɛ");
     assert_eq!(sung("닭"), "tʰ45ak");
-    assert_eq!(sung("의사"), "ɰi.sa");
+    assert_eq!(sung("의사"), "ɰi.sʰa");
     // after a dropped ㅎ the consonant before it moves onto the silent ㅇ
-    assert_eq!(sung("싫어"), "ɕi.ɾʌ"); // [시러]
+    assert_eq!(sung("싫어"), "ɕʰi.ɾʌ"); // [시러]
     assert_eq!(sung("많아"), "ma.na"); // [마나]
     assert_eq!(sung("괜찮아"), "kʰ45wɛn.tɕʰ90a.na"); // [괜차나]
-    assert_eq!(sung("싫니"), "ɕil.li"); // ㅀ before ㄴ: [실리]
+    assert_eq!(sung("싫니"), "ɕʰil.li"); // ㅀ before ㄴ: [실리]
     assert_eq!(sung("않는"), "an.nɯn"); // ㄶ before ㄴ: [안는]
     // ㄷ ㅌ before 이 palatalise
     assert_eq!(sung("같이"), "kʰ45a.tɕʰ90i"); // [가치]
@@ -153,11 +154,11 @@ fn hangul_typed_as_jamo_sings_like_its_blocks() {
 fn korean_stops_stay_three_ways_apart_word_initially() {
     // word-initially all three are voiceless: aspirated long, lax briefly, tense not at all
     // (불 fire, 풀 grass, 뿔 horn); they used to sing as pul, pul and bul
-    assert_eq!(sung("불 풀 뿔"), "pʰ45ul.pʰ90ul.p˭ul");
-    assert_eq!(sung("달 탈 딸"), "tʰ45al.tʰ90al.t˭al");
-    assert_eq!(sung("가 카 까"), "kʰ45a.kʰ90a.k˭a");
+    assert_eq!(sung("불 풀 뿔"), "pʰ45ul.pʰ90ul.p͈ul");
+    assert_eq!(sung("달 탈 딸"), "tʰ45al.tʰ90al.t͈al");
+    assert_eq!(sung("가 카 까"), "kʰ45a.kʰ90a.k͈a");
     // inside a word: lax voiced between vowels, the other two as word-initially
-    assert_eq!(sung("아기 아키 아끼"), "a.gi.a.kʰ90i.a.k˭i");
+    assert_eq!(sung("아기 아키 아끼"), "a.gi.a.kʰ90i.a.k͈i");
 }
 
 #[test]
@@ -226,4 +227,15 @@ fn a_declined_word_goes_to_the_next_front_end_and_nothing_is_lost() {
     // shouted "MIX" and "ed"
     let texts: Vec<String> = read_lyrics("MIXed", &[&Shouting, &English(&g2p)]).into_iter().map(|s| s.text).collect();
     assert!(texts.iter().all(|t| !t.starts_with('!')), "{texts:?}");
+}
+
+#[test]
+fn korean_fricatives_split_lax_and_tense_like_the_stops() {
+    // lax ㅅ breathes into its vowel, tense ㅆ goes straight in, pressed (사다 buy, 싸다 cheap); they
+    // used to sing alike
+    assert_eq!(sung("사다 싸다"), "sʰa.da.s\u{348}a.da");
+    assert_eq!(sung("시 씨"), "ɕʰi.ɕ\u{348}i");
+    // tensing after an obstruent coda makes a tense consonant too (국밥 → [국빱], 학생 → [학쌩])
+    assert_eq!(sung("국밥"), "kʰ45uk.p\u{348}ap");
+    assert_eq!(sung("학생"), "hak.s\u{348}ɛŋ");
 }
