@@ -436,6 +436,34 @@ impl HumanVoice {
         }
     }
 
+    /// Whether the pitch has reached its target (within 5 cents), bend included.
+    pub fn pitch_settled(&self) -> bool {
+        let target = self.source.f0 * self.bend;
+        let now = self.f0 * self.bend_sm;
+        !(target > 0.0 && now > 0.0) || crate::math::ln(now / target).abs() < 5.0 / 1200.0 * core::f64::consts::LN_2
+    }
+
+    /// Let `n` output samples pass without simulating them (the engine asleep): the control step's
+    /// phase and the clock move on exactly as `render` would move them (a display following the
+    /// clock keeps scrolling), so a voice woken mid-way takes its next control step on the sample it
+    /// would have taken it had it run on.
+    pub fn skip(&mut self, n: usize) {
+        let every = self.ctrl_every as i64;
+        let dt = self.ctrl_every as f64 / self.fs;
+        let mut left = (n * self.m) as i64;
+        let mut c = self.ctrl_counter;
+        while left > 0 {
+            if c <= 0 {
+                self.clock += dt;
+                c = every;
+            }
+            let take = left.min(c);
+            c -= take;
+            left -= take;
+        }
+        self.ctrl_counter = c;
+    }
+
     /// Render `out.len()` output samples.
     pub fn render(&mut self, out: &mut [f32]) {
         let m = self.m;

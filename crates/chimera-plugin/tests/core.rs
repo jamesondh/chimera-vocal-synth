@@ -3084,3 +3084,48 @@ fn glide_modes_defaults_play_speak_beatbox_and_body_switch() {
     let f_after = eng.voice().glottis.params.f0;
     assert!((f_after - f_before).abs() < 1.0 && f_after > 215.0, "Engine::install_voice must preserve smoothed bend: before={f_before:.1}, after={f_after:.1}");
 }
+
+// ---------------------------------------------------------------- sleeping when idle
+
+#[test]
+fn an_idle_instance_sleeps_and_sings_the_next_note_at_once() {
+    let shared = Shared::default();
+    let mut c = core(&shared);
+    let fs = FS as usize;
+    // a second and a half with nothing to sing: silence, and the voice asleep after half a second
+    let idle = run(&mut c, &shared, &[], fs * 3 / 2, |_| 128);
+    assert!(idle.iter().all(|x| x.abs() < 1e-5));
+    assert!(c.engine().asleep());
+    // a note: it sounds within its first 100 ms as a fresh instance's does
+    let sung = run(&mut c, &shared, &[(0, on(60))], fs / 2, |_| 128);
+    let fresh_shared = Shared::default();
+    let mut fresh = core(&fresh_shared);
+    let first = run(&mut fresh, &fresh_shared, &[(0, on(60))], fs / 2, |_| 128);
+    let rms = |x: &[f32]| (x.iter().map(|v| (*v as f64).powi(2)).sum::<f64>() / x.len() as f64).sqrt();
+    let (a, b) = (rms(&sung), rms(&first));
+    assert!(a > 1e-3 && (a - b).abs() <= 0.1 * b, "{a} vs {b}");
+    let onset = |x: &[f32]| x.iter().position(|v| v.abs() > 1e-3).unwrap_or(usize::MAX);
+    assert!(onset(&sung).abs_diff(onset(&first)) < fs / 100, "{} vs {}", onset(&sung), onset(&first));
+}
+
+/// A beatboxer asleep before the host starts: the first hit lands the same whatever the host's blocks.
+#[test]
+fn a_sleeping_beatboxer_follows_the_host_the_same_with_64_and_128_sample_blocks() {
+    let render_with = |block: usize| {
+        let shared = Shared::default();
+        let mut c = beatboxing("B . . .", &shared);
+        // stopped, long enough to sleep, ending off the 128-sample grid
+        run(&mut c, &shared, &[], 72_065, |_| 512);
+        assert!(c.engine().asleep(), "asleep before the host starts");
+        let mut host = Host { beats: -0.003, bpm: 120.0 };
+        let mut out = vec![0.0f32; (1.5 * FS) as usize];
+        for chunk in out.chunks_mut(block) {
+            host.block(&mut c, &shared, chunk, &[]);
+        }
+        out
+    };
+    let (a, b) = (render_with(64), render_with(128));
+    let first = |x: &[f32]| x.iter().position(|v| v.abs() > 0.01);
+    assert_eq!(first(&a), first(&b));
+    assert!(first(&a).is_some(), "it kicks");
+}
