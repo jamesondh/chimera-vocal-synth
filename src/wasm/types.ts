@@ -153,6 +153,17 @@ export interface VoiceTelemetry {
   active: string[];
 }
 
+export interface OralEnvelope {
+  /** gesture ramp-in time (s, clamped to 0.001..2.0); unset: 0.03 s */
+  rampIn?: number;
+  /** gesture ramp-out time (s, clamped to 0.001..2.0); unset: 0.03 s (body-only) or 0.018 s */
+  rampOut?: number;
+  /** articulator speed multiplier (clamped to 0.1..2.5; dorsal consonants scale delta by 0.35); unset: per-manner speed */
+  speed?: number;
+  /** post-release elevated-speed hold (s, clamped to 0..2.0); unset: 0.045 s */
+  releaseHold?: number;
+}
+
 export interface Segment {
   ipa: string;
   dur?: number;
@@ -177,6 +188,14 @@ export interface Segment {
   glide?: number;
   /** a long sound: this many times the duration rules' length (Turkish's vowel before ğ) */
   length?: number;
+  /** optional overrides for a consonant's dominant oral gesture envelope; unset: English-tuned defaults */
+  oralEnvelope?: OralEnvelope;
+  /** whether an alveolar consonant gets automatic tongue-body fronting (`TbX=3.2, TbY=7.4`); unset/true: yes */
+  alveolarFronting?: boolean;
+  /** whether a nasal consonant uses English anticipatory vowel nasalization; unset/true: yes */
+  nasalAnticipation?: boolean;
+  /** share of a spoken 2-part diphthong spent on its second target (0.05..0.95); unset: 55/45 falling or 30/70 rising */
+  offglideShare?: number;
 }
 
 /** What the engine will not say as written in a piece of IPA text (see `skippedIpa`). */

@@ -310,6 +310,21 @@ Every front end writes the same thing, one sung syllable per sounding note:
   80-90 ms after the beat (50 ms without a medial), `tests/medials.rs`. The apical vowels ɿ ʅ are
   calibrated vowels too.
 - A consonant may say its sung `"dur"` (s); unsaid, its spoken length × 0.8.
+- Per-feature `Segment` opt-outs from the planner's English defaults (on spoken segments or a
+  syllable's onset/coda/consonant nucleus; unsaid keeps English's existing behaviour bit-for-bit,
+  and mixed-language lines keep each segment's own settings):
+  - `oralEnvelope`: `{ rampIn, rampOut, speed, releaseHold }` on a consonant's dominant oral
+    gesture (unsaid: `0.03 s` ramp-in, `0.018 s` / `0.03 s` ramp-out, per-manner speed, `0.045 s`
+    release hold; `speed` is clamped to `0.1..=2.5` for 16 kHz stability, and dorsal consonants
+    scale the speed delta by `0.35`).
+  - `alveolarFronting`: `false` disables the planner's automatic alveolar tongue-body fronting
+    (`TbX = 3.2, TbY = 7.4`) on alveolar stops, nasals, fricatives, affricates and taps (and on
+    closing-rhyme `-n` approaches in singing).
+  - `nasalAnticipation`: `false` aligns a nasal's velum opening tightly to its own span instead of
+    applying English anticipatory vowel nasalization and Beddor's extra hold before voiced stops.
+  - `offglideShare` on a spoken diphthong `Segment` (mirroring `Syllable::offglideShare` for
+    singing): share of a spoken 2-part diphthong spent on its second target (`0.05..=0.95`; unsaid:
+    `55/45` falling or `30/70` rising).
 - `pitch`: bends at the note's start, middle or end (below).
 - `nasalLead`: on a closing rhyme (`closing`), nasalise this fraction of the vowel before its
   nasal coda (unsaid: none).
@@ -371,8 +386,13 @@ its listener chose the melody as written (above).
    choice). A front end that needs data loads it like the
    Mandarin lexicon: a gzipped file in `public/data/`, fetched only when the lyrics need it.
 3. **Say the phonology** in the syllables (aspiration and its length, pitch bends, consonant
-   lengths, the nucleus). Build `Syllable` and
-   `Segment` values with `..Default::default()` so later fields don't break you.
+   lengths, the nucleus). Build `Syllable` and `Segment` values with `..Default::default()` so
+   later fields don't break you — or start from [`FrontEndBaseline`](../crates/chimera/src/phonetics/baseline.rs)
+   (`FrontEndBaseline::english()` to override individual English defaults selectively, or
+   `FrontEndBaseline::neutral()` to opt out of all of them at once — Klatt spoken durations,
+   English stop aspiration, consonant oral envelope, automatic alveolar fronting, anticipatory
+   nasalization, and English's default diphthong splits (`55/45` spoken, `80/20` sung) — and
+   customize per feature with `.with_*()`).
 4. **Leave English unchanged.** Tuning the shared voice goes through `docs/hill-climb/README.md`.
 5. **Run the scramble test**, below, and **have a native speaker listen.**
 

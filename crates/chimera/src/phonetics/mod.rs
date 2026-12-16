@@ -5,7 +5,9 @@
 use crate::control::score::Gesture;
 use serde::{Deserialize, Serialize};
 
+pub mod baseline;
 pub mod beatbox;
+pub use baseline::{DurationPolicy, FrontEndBaseline, QuantityDurations, StopAspiration, SungDefaults};
 pub mod durations;
 pub mod english;
 pub mod finnish;
@@ -75,6 +77,65 @@ pub struct Segment {
     /// before ğ, "dağ" [daː]); None: as they give. An explicit `dur` wins.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub length: Option<f64>,
+    /// optional overrides for a consonant's dominant oral gesture envelope (ramp-in, ramp-out,
+    /// articulator speed, post-release speed hold); None keeps the planner's English-tuned defaults
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub oral_envelope: Option<OralEnvelope>,
+    /// whether an alveolar consonant without an explicit `TbX` receives the planner's automatic
+    /// alveolar tongue-body fronting (`TbX=3.2, TbY=7.4`); None or Some(true): yes (English
+    /// default), Some(false): no automatic fronting
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alveolar_fronting: Option<bool>,
+    /// whether a nasal consonant uses English anticipatory vowel nasalization and Beddor's extra
+    /// hold before voiced stops; None or Some(true): yes (English default), Some(false): align
+    /// velum opening tightly to the nasal segment's own span
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nasal_anticipation: Option<bool>,
+    /// share of a spoken 2-part diphthong's duration spent on its second vowel target (0.05..=0.95);
+    /// None keeps the planner's default split (55/45 falling, 30/70 rising). Complements
+    /// [`Syllable::offglide_share`] for singing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offglide_share: Option<f64>,
+}
+
+/// Optional overrides for a consonant's dominant oral gesture envelope in [`planner`].
+/// Every `None` field keeps the planner's existing English-tuned default. Non-finite values fall
+/// back to defaults, and finite values are clamped to physiologically safe ranges (`ramp_in` /
+/// `ramp_out` in `0.001..=2.0` s, `release_hold` in `0.0..=2.0` s, `speed` in `0.1..=2.5`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OralEnvelope {
+    /// gesture ramp-in time (s); None: 0.03 s
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ramp_in: Option<f64>,
+    /// gesture ramp-out time (s); None: 0.03 s (body-only) or 0.018 s
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ramp_out: Option<f64>,
+    /// articulator speed multiplier; None: planner's per-manner speed (e.g. 1.3 / 1.55).
+    /// Dorsal (`body_only`) consonants scale the speed delta by 0.35 (`1 + (speed - 1) * 0.35`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speed: Option<f64>,
+    /// post-release elevated-speed hold (s); None: 0.045 s
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub release_hold: Option<f64>,
+}
+
+impl OralEnvelope {
+    /// Crisp, nimble consonant envelope with short symmetric ramps and no extended post-release
+    /// speed hold (`15 ms` ramps, `speed 2.0`, `release_hold 0.0`).
+    pub const fn neutral() -> Self {
+        Self { ramp_in: Some(0.015), ramp_out: Some(0.015), speed: Some(2.0), release_hold: Some(0.0) }
+    }
+
+    /// Fill any `None` fields in `self` from `fallback`, preserving every field already set.
+    pub const fn or(self, fallback: Self) -> Self {
+        Self {
+            ramp_in: if self.ramp_in.is_some() { self.ramp_in } else { fallback.ramp_in },
+            ramp_out: if self.ramp_out.is_some() { self.ramp_out } else { fallback.ramp_out },
+            speed: if self.speed.is_some() { self.speed } else { fallback.speed },
+            release_hold: if self.release_hold.is_some() { self.release_hold } else { fallback.release_hold },
+        }
+    }
 }
 
 impl Segment {

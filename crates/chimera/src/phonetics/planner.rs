@@ -9,7 +9,7 @@
 use super::durations::{SegInfo, speech_durations};
 use super::inventory::{Glottal, Manner, PhonemeDef, Voicing, dental_closure, phoneme};
 use super::syllables::is_english_onset;
-use super::{Intonation, Plan, PlannedSegment, Segment};
+use super::{Intonation, OralEnvelope, Plan, PlannedSegment, Segment};
 use crate::anatomy::human::{ArticKey, ArticPatch, BodyMix, BodyName};
 use crate::control::score::{ControlKey, Gesture, Targets};
 use crate::math::{js_max, js_min, js_round};
@@ -302,6 +302,10 @@ pub struct TimedSegment<'a> {
     pub palatalized: Option<bool>,
     pub breathy: Option<bool>,
     pub glide: Option<f64>,
+    pub oral_envelope: Option<OralEnvelope>,
+    pub alveolar_fronting: Option<bool>,
+    pub nasal_anticipation: Option<bool>,
+    pub offglide_share: Option<f64>,
 }
 
 /// What [`plan_timed`] returns besides the gestures.
@@ -329,6 +333,9 @@ struct Seg<'a> {
     breathy: Option<bool>,
     /// a glide off the vowel before it, reached over this long (s): see `Segment::glide`
     glide: Option<f64>,
+    oral_envelope: Option<OralEnvelope>,
+    alveolar_fronting: Option<bool>,
+    nasal_anticipation: Option<bool>,
 }
 
 /// glottal abduction of breathy voice: /ɦ/'s, a gap the folds still vibrate across
@@ -430,6 +437,10 @@ pub fn plan_utterance(input: &[Segment], o: &PlanOptions) -> Plan {
             palatalized: s.palatalized,
             breathy: s.breathy,
             glide: s.glide,
+            oral_envelope: s.oral_envelope,
+            alveolar_fronting: s.alveolar_fronting,
+            nasal_anticipation: s.nasal_anticipation,
+            offglide_share: s.offglide_share,
         }
     });
     let mut gestures = Vec::new();
@@ -450,19 +461,29 @@ pub fn plan_timed<'a>(input: impl Iterator<Item = TimedSegment<'a>>, o: &PlanOpt
     for s in input {
         if let Some(parts) = expand(s.ipa) {
             let base = s.dur;
-            // shares of the duration: a falling diphthong 55/45, a rising one 30/70, a triphthong 25/45/30
-            let shares: &[f64] = match (parts.len(), is_rising(s.ipa)) {
-                (2, false) => &[0.55, 0.45],
-                (2, true) => &[0.3, 0.7],
-                (3, _) => &[0.25, 0.45, 0.3],
+            // shares of the duration: a falling diphthong 55/45, a rising one 30/70, a triphthong 25/45/30;
+            // a front end may override a 2-part spoken diphthong's split via `offglide_share`.
+            let custom_pair = if parts.len() == 2 {
+                s.offglide_share.filter(|x| x.is_finite()).map(|x| {
+                    let b = js_min(0.95, js_max(0.05, x));
+                    [1.0 - b, b]
+                })
+            } else {
+                None
+            };
+            let shares: &[f64] = match (&custom_pair, parts.len(), is_rising(s.ipa)) {
+                (Some(pair), _, _) => pair,
+                (None, 2, false) => &[0.55, 0.45],
+                (None, 2, true) => &[0.3, 0.7],
+                (None, 3, _) => &[0.25, 0.45, 0.3],
                 _ => &[1.0],
             };
             for (i, p) in parts.iter().enumerate() {
                 let dur = base * shares.get(i).copied().unwrap_or(1.0);
-                segs.push(Seg { ipa: p, dur, stress: s.stress, f0: s.f0, def: None, vowel: None, glide_from: i > 0, aspirated: None, vot: None, short_ramp: None, nasalized: s.nasalized, palatalized: None, breathy: s.breathy, glide: None });
+                segs.push(Seg { ipa: p, dur, stress: s.stress, f0: s.f0, def: None, vowel: None, glide_from: i > 0, aspirated: None, vot: None, short_ramp: None, nasalized: s.nasalized, palatalized: None, breathy: s.breathy, glide: None, oral_envelope: None, alveolar_fronting: None, nasal_anticipation: None });
             }
         } else {
-            segs.push(Seg { ipa: s.ipa, dur: s.dur, stress: s.stress, f0: s.f0, def: None, vowel: None, glide_from: false, aspirated: s.aspirated, vot: s.vot, short_ramp: s.short_ramp, nasalized: s.nasalized, palatalized: s.palatalized, breathy: s.breathy, glide: s.glide });
+            segs.push(Seg { ipa: s.ipa, dur: s.dur, stress: s.stress, f0: s.f0, def: None, vowel: None, glide_from: false, aspirated: s.aspirated, vot: s.vot, short_ramp: s.short_ramp, nasalized: s.nasalized, palatalized: s.palatalized, breathy: s.breathy, glide: s.glide, oral_envelope: s.oral_envelope, alveolar_fronting: s.alveolar_fronting, nasal_anticipation: s.nasal_anticipation });
         }
     }
     for s in segs.iter_mut() {
@@ -542,7 +563,8 @@ pub fn plan_timed<'a>(input: impl Iterator<Item = TimedSegment<'a>>, o: &PlanOpt
         let Some(def) = s.def.as_ref() else { continue };
         let next_vowel = i < segs.len() - 1 && segs[i + 1].vowel.is_some();
         let prev_seg = if i > 0 { Some(&segs[i - 1]) } else { None };
-        let mut add_oral = |tg: &ArticPatch, a: f64, b: f64, speed: f64, label: &str| oral_gestures_into(def, tg, a, b, speed, label, gestures);
+        let oral_opts = OralOptions { envelope: s.oral_envelope, alveolar_fronting: s.alveolar_fronting };
+        let mut add_oral = |tg: &ArticPatch, a: f64, b: f64, speed: f64, label: &str| oral_gestures_with_options(def, tg, a, b, speed, label, oral_opts, gestures);
         match def.manner {
             // a stop that closes behind another stop's closure, its articulator already placed by
             // the segment before that (the tip raised for /ɹ/ in "sharp tree"), reaches contact
@@ -580,7 +602,7 @@ pub fn plan_timed<'a>(input: impl Iterator<Item = TimedSegment<'a>>, o: &PlanOpt
                 // the folds have closed (below). Its 8 ms lead hands over from the closure. A span
                 // squeezed under 33 ms (a fast sung note) starts it with the span, not before.
                 if let Some(rel) = def.release.and_then(|r| phoneme(r, body)) {
-                    oral_gestures_into(&rel, &rel.targets, js_max(t0, split - 0.015), t1, 1.4, def.ipa, gestures);
+                    oral_gestures_with_options(&rel, &rel.targets, js_max(t0, split - 0.015), t1, 1.4, def.ipa, oral_opts, gestures);
                 }
             }
             Manner::Fricative | Manner::Approximant | Manner::Lateral => add_oral(&def.targets, t0, t1, 1.3, def.ipa),
@@ -593,9 +615,15 @@ pub fn plan_timed<'a>(input: impl Iterator<Item = TimedSegment<'a>>, o: &PlanOpt
         // speakers' murmur before /d b g/ falls 10-20 ms later than one sealed at 29 (hill-climb log,
         // experiments 25 and 26).
         if def.nasal == Some(true) {
-            let before_voiced_stop = segs.get(i + 1).and_then(|n| n.def.as_ref()).is_some_and(|d| d.manner == Manner::Stop && d.voicing == Voicing::Voiced);
-            let seal = if before_voiced_stop { t1 - 0.005 } else { t1 - 0.02 };
-            gestures.push(Gesture::new(t0 - 0.02, seal, 0.05, 0.03, 4.0, one(ArticKey::Velum, 0.45)).label("velum"));
+            if s.nasal_anticipation == Some(false) {
+                // Opt-out of English anticipatory vowel nasalization and Beddor's before-voiced-stop
+                // hold: align the velum gesture tightly to the nasal segment's own span.
+                gestures.push(Gesture::new(t0, js_max(t0, t1 - 0.015), 0.02, 0.02, 4.0, one(ArticKey::Velum, 0.45)).label("velum"));
+            } else {
+                let before_voiced_stop = segs.get(i + 1).and_then(|n| n.def.as_ref()).is_some_and(|d| d.manner == Manner::Stop && d.voicing == Voicing::Voiced);
+                let seal = if before_voiced_stop { t1 - 0.005 } else { t1 - 0.02 };
+                gestures.push(Gesture::new(t0 - 0.02, seal, 0.05, 0.03, 4.0, one(ArticKey::Velum, 0.45)).label("velum"));
+            }
         }
         // phonation
         let k2 = 1.0; // abduction is body-scaled in the voice
@@ -930,9 +958,21 @@ pub fn oral_gestures(def: &PhonemeDef, tg: &ArticPatch, a: f64, b: f64, speed: f
     out
 }
 
+/// Per-segment overrides for [`oral_gestures_with_options`].
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct OralOptions {
+    envelope: Option<OralEnvelope>,
+    alveolar_fronting: Option<bool>,
+}
+
 /// [`oral_gestures`], appended to `out` (at most four gestures; no allocation when `out` has
 /// room for them).
 pub fn oral_gestures_into(def: &PhonemeDef, tg: &ArticPatch, a: f64, b: f64, speed: f64, label: &str, out: &mut Vec<Gesture>) {
+    oral_gestures_with_options(def, tg, a, b, speed, label, OralOptions::default(), out);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn oral_gestures_with_options(def: &PhonemeDef, tg: &ArticPatch, a: f64, b: f64, speed: f64, label: &str, opts: OralOptions, out: &mut Vec<Gesture>) {
     let mut dom = ArticPatch::default();
     let mut sec = ArticPatch::default();
     for (k, v) in tg.iter() {
@@ -945,7 +985,14 @@ pub fn oral_gestures_into(def: &PhonemeDef, tg: &ArticPatch, a: f64, b: f64, spe
     let is = |k: &ArticKey, a: ArticKey, b: ArticKey, c: ArticKey| *k == a || *k == b || *k == c;
     // the dorsum is heavy: its releases are slower than tip and lip releases
     let body_only = def.dominant.iter().all(|k| is(k, ArticKey::TbX, ArticKey::TbY, ArticKey::Root));
-    let sp = if body_only { 1.0 + (speed - 1.0) * 0.35 } else { speed };
+    let env = opts.envelope.unwrap_or_default();
+    // Clamp explicit overrides to finite, 16 kHz-stable bounds (`speed <= 2.5` keeps 13 Hz
+    // tongue-tip semi-implicit Euler integration strictly within its stability limit at 16 kHz).
+    let base_speed = match env.speed {
+        Some(s) if s.is_finite() => js_min(2.5, js_max(0.1, s)),
+        _ => speed,
+    };
+    let sp = if body_only { 1.0 + (base_speed - 1.0) * 0.35 } else { base_speed };
     // articulators need ~10–15 ms to climb out of the overshoot (contact) target, so the
     // gesture releases early and the acoustic release lands on the planned boundary:
     // measured movement latencies (closure lag / release lag) per articulator class
@@ -955,11 +1002,27 @@ pub fn oral_gestures_into(def: &PhonemeDef, tg: &ArticPatch, a: f64, b: f64, spe
     // a consonant must own its constriction articulators (Task-Dynamics style): at strength 40
     // the overlapping vowel contributes ~2 %, so closures seal instead of being diluted
     let early = if closing { if body_only { 0.024 } else if lips_only { 0.022 } else { 0.031 } } else { 0.008 };
+    let ramp_in = match env.ramp_in {
+        Some(r) if r.is_finite() => js_min(2.0, js_max(0.001, r)),
+        _ => 0.03,
+    };
+    let ramp_out = match env.ramp_out {
+        Some(r) if r.is_finite() => js_min(2.0, js_max(0.001, r)),
+        _ => if body_only { 0.03 } else { 0.018 },
+    };
+    let hold = match env.release_hold {
+        Some(h) if h.is_finite() => js_min(2.0, js_max(0.0, h)),
+        _ => 0.045,
+    };
     if !dom.is_empty() {
-        out.push(Gesture::new(a - early, js_max(a + 0.01, b - lead), 0.03, if body_only { 0.03 } else { 0.018 }, 40.0, artic_targets(&dom)).speed(sp).release_hold(0.045).label(label));
+        out.push(Gesture::new(a - early, js_max(a + 0.01, b - lead), ramp_in, ramp_out, 40.0, artic_targets(&dom)).speed(sp).release_hold(hold).label(label));
     }
-    // alveolars front the tongue body during the closure (the alveolar F2 locus, ~1.8 kHz)
-    let alveolar = def.place == "alveolar" && tg.get(ArticKey::TbX).is_none() && matches!(def.manner, Manner::Stop | Manner::Nasal | Manner::Fricative | Manner::Affricate | Manner::Tap);
+    // alveolars front the tongue body during the closure (the alveolar F2 locus, ~1.8 kHz),
+    // unless a front end explicitly opts out (`alveolar_fronting: Some(false)`).
+    let alveolar = opts.alveolar_fronting != Some(false)
+        && def.place == "alveolar"
+        && tg.get(ArticKey::TbX).is_none()
+        && matches!(def.manner, Manner::Stop | Manner::Nasal | Manner::Fricative | Manner::Affricate | Manner::Tap);
     if alveolar {
         out.push(Gesture::new(a, b, 0.05, 0.05, 1.2, Targets::default().with(ArticKey::TbX, 3.2).with(ArticKey::TbY, 7.4)).label(label));
     }
