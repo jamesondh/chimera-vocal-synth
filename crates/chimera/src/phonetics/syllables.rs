@@ -8,9 +8,10 @@
 //! and the spelling is split to match for display ("twin-kle"). Hangul words go to
 //! [`super::korean`], one syllable per block, Cyrillic words to [`super::russian`], kana to
 //! [`super::japanese`], one mora per note. Latin script is English unless the player chooses
-//! Turkish ([`Lang`], [`super::turkish`]): the script can't tell them apart. Typed hyphens force
-//! syllable breaks; a lone "-" (or
-//! "~") holds the previous vowel onto the next note (melisma), as in vocaloid editors.
+//! Turkish or Finnish ([`Lang`], [`super::turkish`], [`super::finnish`]): the script can't tell
+//! them apart. Typed hyphens force syllable breaks; a lone "-" (or
+//! "~") holds the previous vowel onto the next note (melisma), as in vocaloid editors, and a "~"
+//! inside a word holds the syllable it falls in ("tiel~tä"), the word still read whole.
 
 use crate::anatomy::human::BodyMix;
 use super::english::js_is_space;
@@ -259,11 +260,13 @@ fn lyric_tokens(text: &str, front_ends: &[&dyn FrontEnd]) -> Vec<Token> {
                 continue;
             }
             let mut j = i + 1;
-            while j < s.len() && f.continues(s[j]) {
+            // a "~" between two of the word's letters is a held note inside it ("tiel~tä")
+            let held = |j: usize| s[j] == '~' && s[j..].iter().find(|c| **c != '~').is_some_and(|c| f.continues(*c));
+            while j < s.len() && (f.continues(s[j]) || held(j)) {
                 j += 1;
             }
             let w: String = s[i..j].iter().collect();
-            if f.claims(&w) {
+            if f.claims(&w.replace('~', "")) {
                 word = Some((k, j, w));
                 break;
             }
@@ -306,18 +309,51 @@ pub fn read_lyrics(text: &str, front_ends: &[&dyn FrontEnd]) -> Vec<Syllable> {
                     out.push(s);
                 }
             }
-            Token::Word(k, w) => {
+            Token::Word(k, marked) => {
+                let w = marked.replace('~', "");
                 let before = prev.as_ref().filter(|(pk, _)| *pk == k).map(|(_, p)| p.as_str());
                 let mut syls = front_ends[k].word_after(&w, before);
                 if let Some(last) = syls.last_mut() {
                     last.word_end = true;
                 }
+                hold_inside(&marked, &mut syls);
                 out.append(&mut syls);
                 prev = Some((k, w));
             }
         }
     }
     out
+}
+
+/// A word's "~" marks → a held note after the syllable each falls in, found by the syllables'
+/// spelling ("tiel~tä" and "tie~ltä" both hold "tiel"); past the spelling, the last syllable.
+fn hold_inside(marked: &str, syls: &mut Vec<Syllable>) {
+    if syls.is_empty() {
+        return;
+    }
+    let mut at = Vec::new(); // the syllable each mark holds
+    let mut letters = 0;
+    for c in marked.chars() {
+        // a hyphen splits the word into parts but spells no syllable's text (`lasten-huo~ne`)
+        if c == '-' {
+            continue;
+        }
+        if c != '~' {
+            letters += 1;
+            continue;
+        }
+        let mut end = 0;
+        let k = syls.iter().position(|s| {
+            end += s.text.chars().count();
+            end >= letters
+        });
+        at.push(k.unwrap_or(syls.len() - 1));
+    }
+    for &k in at.iter().rev() {
+        let s = &syls[k];
+        let held = Syllable { text: "~".into(), onset: vec![], nucleus: s.nucleus.clone(), coda: vec![], melisma: Some(true), word_end: s.word_end, phrase_end: false, offglide_share: s.offglide_share, ..Default::default() };
+        syls.insert(k + 1, held);
+    }
 }
 
 /// Lyrics text → syllables through the built-in front ends that need no data beyond the English

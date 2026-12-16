@@ -8,7 +8,7 @@ import { initEngine } from "./harness.ts";
 await initEngine();
 const { lyricsToSyllables } = await import("../src/wasm/engine.ts");
 const { TUNES } = await import("../src/song/tunes.ts");
-const { fitLine, fitSong, lines, phraseSize, la } = await import("../src/song/fit.ts");
+const { asWrittenNotes, fitLine, fitSong, lines, phraseSize, la, withoutRests } = await import("../src/song/fit.ts");
 type SungNote = import("../src/wasm/types.ts").SungNote;
 type Syllable = import("../src/wasm/types.ts").Syllable;
 
@@ -89,11 +89,11 @@ describe("lyrics into lines", () => {
 });
 
 describe("a whole song", () => {
-  test("every tune sings its own la-la exactly, note for note", () => {
+  test("every tune sings its own la-la exactly, note for note (a rest held by the note before it)", () => {
     for (const t of TUNES) {
       const { notes: ns, from } = fitSong(t, lyricsToSyllables(la(t)));
       expect(from).toEqual(ns.map((_, i) => i));
-      expect(ns.map((n) => [n.midi, n.beats])).toEqual(t.phrases.flat());
+      expect(ns.map((n) => [n.midi, n.beats])).toEqual(t.phrases.flatMap((p) => withoutRests(p)));
       expect(ns.every((n) => !n.syl.melisma)).toBe(true);
     }
   });
@@ -103,6 +103,25 @@ describe("a whole song", () => {
     const { notes: ns } = fitSong(t, lyricsToSyllables(words), -12);
     expect(ns.length).toBe(6 * phraseSize(t));
     expect(ns[4 * phraseSize(t)].midi).toBe(t.phrases[0][0][0] - 12);
+  });
+  test("fitted words hold the note before a rest through it: no syllable on silence, the phrase as long", () => {
+    const phrase: [number, number][] = [[0, 0.5], [60, 1], [0, 0.5], [62, 1], [64, 1]];
+    expect(withoutRests(phrase)).toEqual([[60, 2], [62, 1], [64, 1]]); // the leading rest and the one after it
+    const { notes: ns } = fitLine(lyricsToSyllables("la la la"), phrase);
+    expect(ns.map((n) => [n.midi, n.beats])).toEqual([[60, 2], [62, 1], [64, 1]]);
+    expect(beats(ns)).toBe(4);
+  });
+  test("a demo song's own words keep its rests: Maamme's eighth rest before \"kuin\"", () => {
+    const t = TUNES.find((x) => x.name === "Maamme")!;
+    const own = lyricsToSyllables(t.lyrics!, "fi");
+    const { notes: ns, from } = asWrittenNotes(t.phrases[0], own, -12);
+    expect(ns.length).toBe(t.phrases[0].length);
+    expect([ns[34].midi, ns[34].beats, from[34]]).toEqual([0, 0.5, -1]);
+    expect(ns[33].midi).toBe(t.phrases[0][33][0] - 12);
+    // every syllable once, in order, on the sounding notes
+    expect(from.filter((k) => k >= 0)).toEqual(own.map((_, i) => i));
+    expect(ns.filter((n) => n.midi > 0).map((n) => n.syl.text)).toEqual(texts(own));
+    expect(ns[35].syl.text).toBe("kuin");
   });
   test("a user's own held vowel (-) stays a held vowel", () => {
     const { notes: ns } = fitSong(TUNES[1], lyricsToSyllables("oh - my darling one two three"));

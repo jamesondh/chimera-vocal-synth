@@ -100,6 +100,25 @@ fn finnish_boundary_retiming_does_not_touch_other_scripts() {
 }
 
 #[test]
+fn a_hold_inside_a_word_keeps_the_diphthong_offglide_share_too() {
+    // "~" inside a word (yö~nä holds yö) builds its held note apart from a lone mark's: it must
+    // carry the share as well, or the held note sings the diphthong's halves by the default split
+    let syls = lyrics_to_syllables("yö~nä");
+    assert_eq!(syls.iter().map(|s| s.text.as_str()).collect::<Vec<_>>(), ["yö", "~", "nä"]);
+    assert_eq!(syls[0].offglide_share, Some(0.60));
+    assert_eq!(syls[1].offglide_share, Some(0.60));
+    assert!(!syls[0].word_end && !syls[1].word_end && syls[2].word_end, "still one word");
+}
+
+#[test]
+fn a_hold_inside_a_hyphenated_word_holds_the_syllable_it_falls_in() {
+    // review: the hyphen was counted as a letter, so the hold landed a syllable late (after "ne")
+    let texts = |t: &str| lyrics_to_syllables(t).iter().map(|s| s.text.clone()).collect::<Vec<_>>();
+    assert_eq!(texts("lasten-huo~ne"), ["las", "ten", "huo", "~", "ne"]);
+    assert_eq!(texts("lasten-huone"), ["las", "ten", "huo", "ne"]);
+}
+
+#[test]
 fn melismas_preserve_diphthong_offglide_share() {
     let syls = lyrics_to_syllables("yö -");
     assert_eq!(syls.len(), 2);
@@ -304,4 +323,41 @@ fn labial_nasal_and_gn_assimilation() {
     assert_eq!(sung_men[1].coda.last().map(|s| s.ipa.as_str()), Some("m"));
     let sung_mag = lyrics_to_syllables("magneetti");
     assert_eq!(sung_mag[0].coda.last().map(|s| s.ipa.as_str()), Some("ŋ"));
+}
+
+#[test]
+fn maamme_has_a_note_per_syllable_its_lines_on_their_phrases() {
+    use chimera::phonetics::songs::DEMO_SONGS;
+    let song = DEMO_SONGS.iter().find(|s| s.name == "Maamme").expect("Maamme");
+    assert_eq!(song.lang, Lang::Fi);
+    let syl = lyrics_to_syllables(song.lyrics);
+    let texts: Vec<&str> = syl.iter().map(|s| s.text.as_str()).collect();
+    // one rest: the fourth line's last note is a quarter, then an eighth rest before "kuin" (the
+    // contributor's corrected MIDI; it was a dotted quarter)
+    let rests: Vec<usize> = song.notes.iter().enumerate().filter(|(_, n)| n[0] <= 0.0).map(|(i, _)| i).collect();
+    assert_eq!(rests, [34]);
+    assert_eq!([song.notes[33], song.notes[34]], [[69.0, 1.0], [0.0, 0.5]]);
+    // a syllable to each sounding note; at(i): the beat syllable i starts on
+    let sounding: Vec<usize> = (0..song.notes.len()).filter(|i| song.notes[*i][0] > 0.0).collect();
+    assert_eq!(syl.len(), sounding.len(), "{texts:?}");
+    let at = |i: usize| song.notes[..sounding[i]].iter().map(|n| n[1]).sum::<f64>();
+    // each line starts where the tenor line's phrase does (the pickup at 0), and ends a phrase
+    let lines = [0, 8, 14, 24, 34, 42];
+    assert_eq!(lines.map(at), [0.0, 6.5, 12.5, 18.5, 25.0, 30.5]);
+    assert_eq!(lines.map(|i| texts[i]), ["Oi", "soi", "Ei", "ei", "kuin", "maa"]);
+    let ends: Vec<usize> = syl.iter().enumerate().filter(|(_, s)| s.phrase_end).map(|(i, _)| i).collect();
+    assert_eq!(ends, [7, 13, 23, 33, 41, 47]);
+    // held: laaksoa's a, ei, and rantaa's two syllables, rantaa still one word stressed on ran
+    let held: Vec<usize> = syl.iter().enumerate().filter(|(_, s)| s.melisma == Some(true)).map(|(i, _)| i).collect();
+    assert_eq!(held, [18, 20, 28, 30]);
+    assert_eq!([texts[17], texts[19], texts[27], texts[29]], ["a", "ei", "ran", "taa"]);
+    assert_eq!(syl[29].nucleus.stress, Some(0));
+    assert!(!syl[27].word_end && !syl[28].word_end && syl[30].word_end);
+    // a diphthong is one note (Suo, kuin, joi), and isien's ie, past the first syllable, is two
+    assert_eq!([texts[3], texts[34], texts[40]], ["Suo", "kuin", "joi"]);
+    assert_eq!(&texts[45..], ["i", "si", "en"]);
+    assert_eq!(song.notes.last().unwrap()[1], 2.0);
+    // Latin script read as English would have made other syllables
+    let english = chimera::phonetics::syllables::lyrics_to_syllables(song.lyrics, &chimera::phonetics::english::EnglishG2P::new());
+    assert_ne!(english.iter().map(|s| s.text.as_str()).collect::<Vec<_>>(), texts);
 }

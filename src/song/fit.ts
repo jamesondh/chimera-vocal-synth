@@ -7,13 +7,53 @@
  *    melisma, as "-" does in Sing), the extra notes going to the line's last syllables; with less
  *    than half a note's worth of syllables, the shortest neighbouring notes merge first
  * A line too long for one phrase splits at a word end; a line of a word or two joins the next.
+ * A tune's rest (MIDI 0, a demo song's) is kept only for its own words (`asWrittenNotes`); fitted
+ * words hold the note before it through the rest instead, so the phrase keeps its length.
  */
 import type { Syllable, SungNote } from "../wasm/types.ts";
 import type { Tune } from "./tunes.ts";
 
+/** a rest: MIDI 0 or below (as the engine reads it) */
+export const isRest = (midi: number) => midi <= 0;
+
+/** a phrase without its rests: each rest's beats go to the note before it (a leading rest's to the first) */
+export function withoutRests(phrase: readonly (readonly [number, number])[]): [number, number][] {
+  const out: [number, number][] = [];
+  let lead = 0;
+  for (const [m, b] of phrase) {
+    if (!isRest(m)) {
+      out.push([m, b + lead]);
+      lead = 0;
+    } else if (out.length) out[out.length - 1][1] += b;
+    else lead += b;
+  }
+  return out;
+}
+
+/**
+ * A demo song's own words on its notes as written: a syllable to each sounding note in turn, a
+ * rest kept (MIDI 0, unshifted; its syllable is the last one sung, which it doesn't sing).
+ * `from[k]`: the syllable note k sings, −1 for a rest.
+ */
+export function asWrittenNotes(phrase: readonly [number, number][], own: Syllable[], shift = 0): { notes: SungNote[]; from: number[] } {
+  const notes: SungNote[] = [], from: number[] = [];
+  let k = 0;
+  for (const [m, beats] of phrase) {
+    if (!isRest(m)) {
+      notes.push({ midi: m + shift, beats, syl: own[k % own.length] });
+      from.push(k % own.length);
+      k++;
+    } else {
+      notes.push({ midi: 0, beats, syl: own[Math.max(0, k - 1) % own.length] });
+      from.push(-1);
+    }
+  }
+  return { notes, from };
+}
+
 /** the tune's typical phrase, in notes: the line length the lyrics are cut to */
 export function phraseSize(tune: Tune): number {
-  return Math.max(1, Math.round(tune.phrases.reduce((n, p) => n + p.length, 0) / tune.phrases.length));
+  return Math.max(1, Math.round(tune.phrases.reduce((n, p) => n + withoutRests(p).length, 0) / tune.phrases.length));
 }
 
 /** The lyrics' syllables in lines of about `size` (as indices into `syls`). */
@@ -70,7 +110,7 @@ export function lines(syls: Syllable[], size: number): number[][] {
 export function fitLine(line: Syllable[], phrase: readonly [number, number][]): { notes: SungNote[]; from: number[] } {
   const n = line.length;
   if (!n) return { notes: [], from: [] };
-  const notes = phrase.map(([midi, beats]) => ({ midi, beats }));
+  const notes = withoutRests(phrase).map(([midi, beats]) => ({ midi, beats }));
   while (notes.length < n) {
     let k = 0;
     for (let i = 1; i < notes.length; i++) if (notes[i].beats > notes[k].beats) k = i;
@@ -115,5 +155,5 @@ export function fitSong(tune: Tune, syls: Syllable[], shift = 0): { notes: SungN
 
 /** The words a tune is sung on when none are given: "la" on every note. */
 export function la(tune: Tune): string {
-  return tune.phrases.map((p) => p.map(() => "la").join(" ")).join("\n");
+  return tune.phrases.map((p) => withoutRests(p).map(() => "la").join(" ")).join("\n");
 }

@@ -77,14 +77,22 @@ fn demo_song_notes(song: &DemoSong, syl: &[Syllable], shift: f64) -> Result<Vec<
     if syl.is_empty() {
         return Err(format!("demo song {}: its lyrics read as no syllables (is its front end's dictionary loaded?)", song.name));
     }
+    // a syllable to each sounding note; a rest (MIDI 0) stays a rest, unshifted, and takes none
+    let mut k = 0;
     Ok(song
         .notes
         .iter()
-        .enumerate()
-        .map(|(i, n)| SungNote {
-            midi: n[0] + shift,
-            beats: n[1],
-            syl: syl[i % syl.len()].clone(),
+        .map(|n| {
+            let rest = n[0] <= 0.0;
+            let note = SungNote {
+                midi: if rest { 0.0 } else { n[0] + shift },
+                beats: n[1],
+                syl: syl[k % syl.len()].clone(),
+            };
+            if !rest {
+                k += 1;
+            }
+            note
         })
         .collect())
 }
@@ -314,16 +322,17 @@ pub fn song(ctx: &Ctx, a: &[String]) -> Result<(), String> {
     };
 
     for song in DEMO_SONGS {
-        let syl = lyrics_in(song.lyrics, &g, &zh_lex, Lang::En);
+        let syl = lyrics_in(song.lyrics, &g, &zh_lex, song.lang);
         let octave = match body_name {
             "female" => song.octave.female,
             "child" => song.octave.child,
             _ => song.octave.male,
         };
         let notes = demo_song_notes(song, &syl, octave * 12.0)?;
+        let first = notes.iter().find(|n| !n.is_rest()).ok_or_else(|| format!("demo song {}: no notes", song.name))?;
         let mut v = HumanVoice::new(FS, b, 2);
         v.set_source(&SourcePatch {
-            f0: Some(midi_to_hz(notes[0].midi)),
+            f0: Some(midi_to_hz(first.midi)),
             voiced: Some(true),
             pressure: Some(9.0),
             tension: Some(0.55),
@@ -991,7 +1000,7 @@ mod tests {
         let g = g2p().unwrap();
         let lex = zh().unwrap();
         for song in DEMO_SONGS {
-            let syl = lyrics_in(song.lyrics, &g, &lex, Lang::En);
+            let syl = lyrics_in(song.lyrics, &g, &lex, song.lang);
             let notes = demo_song_notes(song, &syl, 0.0).unwrap();
             assert_eq!(notes.len(), song.notes.len(), "{}", song.name);
         }

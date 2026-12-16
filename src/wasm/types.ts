@@ -282,6 +282,8 @@ export interface DemoSong {
   name: string;
   bpm: number;
   lyrics: string;
+  /** the language Latin-script lyrics are read in */
+  lang: Lang;
   notes: [number, number][];
   octave: { male: number; female: number; child: number };
 }

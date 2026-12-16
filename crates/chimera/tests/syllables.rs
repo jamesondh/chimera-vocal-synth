@@ -72,6 +72,23 @@ fn a_lone_hold_before_punctuation_still_holds() {
     assert_eq!(texts("star-, how"), ["star", "how"]);
 }
 
+#[test]
+fn a_tilde_inside_a_word_holds_its_syllable_and_keeps_the_word_whole() {
+    let texts = |t: &str| lyrics_to_syllables(t, &word).iter().map(|s| s.text.clone()).collect::<Vec<_>>();
+    // a lone "-" between the halves made two words: "der" was a word of its own
+    let syl = lyrics_to_syllables("won~der", &word);
+    assert_eq!(texts("won~der"), ["won", "~", "der"]);
+    assert_eq!(syl[1].melisma, Some(true));
+    assert_eq!(syl[1].nucleus.ipa, syl[0].nucleus.ipa);
+    assert_eq!(syl.iter().map(|s| s.word_end).collect::<Vec<_>>(), [false, false, true]);
+    assert_eq!(syl[2].nucleus.stress, Some(0), "the word's unstressed syllable stays unstressed");
+    // anywhere in a syllable holds that syllable; two marks hold it twice
+    assert_eq!(texts("wo~nder"), ["won", "~", "der"]);
+    assert_eq!(texts("won~~der"), ["won", "~", "~", "der"]);
+    // a "~" on a word's edge is no mark inside it: lone, it holds as before
+    assert_eq!(texts("wonder ~ star"), ["won", "der", "~", "star"]);
+}
+
 /// Each syllable as onset+nucleus+coda IPA, joined with "."; a stop's aspiration, when its front end
 /// decides it, as ʰ (aspirated) or ˭ (unaspirated)
 fn sung(text: &str) -> String {
