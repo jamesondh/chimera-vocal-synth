@@ -10,6 +10,7 @@ lyrics ──► router ──► FRONT END ──► syllables ──► BACK E
                         Mandarin: pinyin lexicon  consonant lengths)
                         Pinyin: typed with tones
                         Russian: spelling rules
+                        Hebrew and Arabic: letters and vowel marks
                         explicit syllables
 ```
 
@@ -27,6 +28,8 @@ Korean and Mandarin need (`ɕ ʑ tɕ dʑ tʂ dʐ ɥ`, step 3), aspiration as the
 | Script | Front end | Needs | Where |
 |---|---|---|---|
 | Latin | English | CMUdict (letter-to-sound until it loads) | `phonetics/english.rs`, `syllables.rs` |
+| Hebrew | Modern Hebrew | [niqqud recommended](#hebrew-and-arabic) | `phonetics/semitic.rs` |
+| Arabic | Standard Arabic | [harakat recommended](#hebrew-and-arabic) | `phonetics/semitic.rs` |
 | Hangul | Korean | nothing: a block's letters are its sounds | `phonetics/korean.rs` |
 | Cyrillic | Russian | nothing: spelling rules, stress marked with an acute ([russian.md](russian.md)) | `phonetics/russian.rs` |
 | Kana | Japanese | nothing: kana are their sounds; no kanji ([Japanese](#japanese), below) | `phonetics/japanese.rs` |
@@ -52,6 +55,63 @@ them is lost.
 
 `chimera syllables "<lyrics>" [en|tr|fi]` prints what the front ends read, one JSON syllable per
 sung note: the quickest way to check a front end.
+
+## Hebrew and Arabic
+
+Choose **HE** for Hebrew examples and right-to-left input. Type **שָׁלוֹם עוֹלָם!** or **مَرْحَبًا بِالْعَالَم!** in Speak (leave **Text is IPA** off)
+or Sing. Mix scripts freely. EN/TR/FI still chooses how Latin words sound. Sing keeps each
+letter with its marks on the note, and `~` still holds a vowel. The Arabic comma ، and
+semicolon ؛ mark phrase breaks, as do ؟, ۔ and Hebrew ׃. Speak raises the pitch for ؟.
+
+For a predictable reading, supply vowel marks. A small list gives common unmarked words
+such as שלום and سلام a default reading. Elsewhere the reader guesses missing vowels from
+letters and consonant clusters. It cannot infer meaning or dialect from the sentence.
+For example, use **סֵפֶר** for *sefer* and **סָפַר** for *safar*, or **كَتَبَ** for
+*kataba* and **كُتِبَ** for *kutiba*.
+
+| Type | Or type | Intended IPA |
+|---|---|---|
+| שָׁלוֹם | `@he/shalom` | /ʃaˈlom/ |
+| שִׁיר | `@he/shir` | /ʃiʁ/ |
+| سَلَام | `@ar/salaam` or `@ar/salām` | /saˈlaːm/ |
+| عَيْن | `@ar/ʿayn` | /ʕajn/ |
+
+Tag **each word** when typing a pronunciation in Latin letters. Write `sh` for ʃ,
+`kh` for Hebrew χ or Arabic x, `ts` for ts, `ch` for tʃ, `y` for j, and `'` or `ʾ` for ʔ.
+Arabic also accepts `ḥ ʿ gh th dh` for ħ ʕ ɣ θ ð. Double a consonant for a longer closure
+or a vowel for length (`aa ii uu` or `ā ī ū`). Write the sounds you want, including
+article assimilation, as in `@ar/ashshams`. For direct IPA control use Speak's IPA mode.
+
+- **Hebrew** reads niqqud, shin/sin dots, dagesh in ב כ פ, final forms, geresh and
+  furtive patah. It uses modern /ʁ χ/, usually puts stress last and approximates sheva.
+- **Arabic** reads short and long vowels, sukun, shadda, tanwin, hamza, ta marbuta and
+  sun-letter assimilation. Stress follows syllable weight. The voice approximates ص ض ط ظ
+  with /s d t ð/ and backs a following marked /a/ toward /ɑ/. Sung notes set vowel duration.
+
+Inspect a reading with `chimera syllables "שלום، سَلَام؟"`. The automated tests check
+the IPA, timing instructions and word boundaries. Native-speaker listening is still needed.
+
+
+### Point unmarked Hebrew locally
+
+In the local development app, select **HE** and turn on **Auto Niqqud** in Speak or Sing. The setting is shared and saved in the browser. CHIMERA uses the model for pronunciation and keeps the text you typed in the editor. If the model is unavailable, the app reports it and reads the original text.
+
+The optional Phonikud helper predicts niqqud from sentence context. It keeps any Hebrew word
+you've already pointed and preserves Latin text, Arabic, punctuation and lyric layout. The
+308 MB model runs locally and is downloaded separately. Setup uses [uv](https://docs.astral.sh/uv/).
+
+```sh
+mkdir -p .cache/chimera
+curl --fail --location --output .cache/chimera/phonikud.onnx \
+  https://huggingface.co/Phonikud/phonikud-onnx/resolve/b806189fe1fc0085b1012b7560ffb5e8ecfd72a2/phonikud-1.0.int8.onnx
+printf '%s\n' 'הוא ספר את הכסף. היא קראה ספר.' |
+  uv run tools/point-hebrew.py --model .cache/chimera/phonikud.onnx
+```
+
+With the model in place, run `bun run dev` with `uv` on your PATH to use the toggle. You can also paste the command output into Speak or Sing. The model can read the first ספר as סָפַר (*counted*)
+and the second as סֵפֶר (*book*). For a lyrics file, pipe it in with
+`< lyrics.txt` and redirect the result to a new file with `> pointed.txt`.
+The app still turns the resulting text into IPA with its own stress and sheva rules.
 
 ## Korean
 

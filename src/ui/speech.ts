@@ -2,6 +2,7 @@
  * Main-thread speech planning: text/IPA → phrases → gestural plan → worklet. In the plugin Rust plans
  * and plays, and this follows what it says (docs/plugin.md, "Speak").
  */
+import { pointHebrew, useNiqqud } from "./niqqud.ts";
 import { create } from "zustand";
 import { inPlugin } from "../audio/pluginBridge.ts";
 import type { BodyMix } from "../wasm/types.ts";
@@ -105,6 +106,10 @@ export async function speakText(text: string, o: { ipa: boolean; lang?: Lang; bo
   const token = ++speakToken;
   await ready?.();
   if (token !== speakToken || !text.trim()) return null;
+  if (!o.ipa && o.lang === "he" && useNiqqud.getState().enabled) {
+    text = await pointHebrew(text);
+    if (token !== speakToken) return null;
+  }
   let phrases: Phrase[];
   if (o.ipa) phrases = ipaToPhrases(text);
   else if (o.lang === "tr") phrases = turkishPhrases(text);

@@ -158,7 +158,7 @@ export class MandarinLexicon {
  * and Mandarin once its lexicon is loaded.
  */
 export function lyricsToSyllables(text: string, lang: Lang = "en"): Syllable[] {
-  return call("lyricsToSyllables", { text, lang });
+  return call("lyricsToSyllables", { text, lang: lang === "he" ? "en" : lang });
 }
 
 /**

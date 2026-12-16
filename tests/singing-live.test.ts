@@ -230,7 +230,12 @@ describe("Sing mode, live keys", () => {
     const melodies = TUNES.map((t) => JSON.stringify(t.phrases.flat()));
     for (const d of DEMO_SONGS) expect(melodies).toContain(JSON.stringify(d.notes.map(([m, b]) => [m, b])));
     const songs = TUNES.filter((t) => t.lyrics !== undefined);
+    expect(songs.filter((t) => t.lang === "he").map((t) => t.id)).toEqual([
+      "passover-adir-hu", "hanukkah-maoz-tzur", "rosh-hashanah-avinu-malkeinu",
+      "passover-dayenu", "passover-chad-gadya",
+    ]);
     expect(songs.map((t) => t.name)).toContain("Ночной ветер");
+    expect(songs.map((t) => t.name)).toContain("طلع البدر علينا");
     voice = new WasmVoice(FS);
     const sing = useSing.getState;
     let sent: { gestures: Gesture[] } | null = null;
@@ -240,6 +245,13 @@ describe("Sing mode, live keys", () => {
     for (const song of songs) {
       sing().setTune(song.id);
       expect(sing().lyrics).toBe(song.lyrics!);
+      expect(sing().lang).toBe(song.lang ?? "en");
+      if (song.lang === "he" || song.id === "tala-al-badru") {
+        expect(sing().syllables).toHaveLength(song.phrases[0].length);
+        // The early holiday demos stopped after just the opening lines.
+        const seconds = song.phrases[0].reduce((sum, [, beats]) => sum + beats, 0) * 60 / song.bpm;
+        expect(seconds).toBeGreaterThan(30);
+      }
       expect(await playTune(song.id, MALE, () => Promise.resolve())).toBe(true);
       expect(sent).not.toBeNull();
       // a syllable to each note: the n-th note is sung while the n-th syllable is lit

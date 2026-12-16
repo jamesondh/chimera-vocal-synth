@@ -18,6 +18,7 @@ use super::japanese::Japanese;
 use super::korean::Korean;
 use super::mandarin::{Mandarin, MandarinLexicon, Pinyin};
 use super::russian::Russian;
+use super::semitic::Script::{Arabic, Hebrew, Roman};
 use super::finnish::Finnish;
 use super::turkish::Turkish;
 use super::planner::is_vowel;
@@ -172,7 +173,7 @@ impl<F: Fn(&str, bool) -> Vec<Segment>> WordSource for F {
 fn is_lyric_punct(c: char) -> bool {
     // ASCII, the full-width forms Chinese and Japanese lyrics use, and the half-width ､ ｡ typed
     // with half-width katakana
-    matches!(c, '.' | ',' | ';' | ':' | '!' | '?' | '\n' | '，' | '。' | '！' | '？' | '；' | '：' | '、' | '\u{FF64}' | '\u{FF61}')
+    super::semitic::punctuation(c) || matches!(c, '.' | ',' | ';' | ':' | '!' | '?' | '\n' | '，' | '。' | '！' | '？' | '；' | '：' | '、' | '\u{FF64}' | '\u{FF61}')
 }
 
 /// A language front end: claims the words written in its script and turns each into sung syllables
@@ -348,16 +349,18 @@ pub enum Lang {
 
 /// Lyrics → sung syllables through every built-in front end, with Latin script read as `lang`:
 /// pinyin (only words with tones; before the Latin-script language, which shares its alphabet),
-/// English (`g2p`), Turkish or Finnish, Korean, Russian, Japanese kana, and Mandarin with its
+/// English (`g2p`), Turkish or Finnish, Hebrew, Arabic, Korean, Russian, kana and Mandarin with its
 /// lexicon (empty: Han characters are skipped). The one list the app, the wasm engine and the CLI
 /// all read lyrics through, so a new front end can't be missing from one of them.
 pub fn lyrics_in(text: &str, g2p: &impl WordSource, zh: &MandarinLexicon, lang: Lang) -> Vec<Syllable> {
+    let read = |input: &str, latin: &dyn FrontEnd| {
+        read_lyrics(input, &[&Pinyin, latin, &Korean, &Russian, &Japanese, &Mandarin(zh), &Hebrew, &Arabic, &Roman])
+    };
     match lang {
-        Lang::En => read_lyrics(text, &[&Pinyin, &English(g2p), &Korean, &Russian, &Japanese, &Mandarin(zh)]),
-        Lang::Tr => read_lyrics(text, &[&Pinyin, &Turkish, &Korean, &Russian, &Japanese, &Mandarin(zh)]),
+        Lang::En => read(text, &English(g2p)),
+        Lang::Tr => read(text, &Turkish),
         Lang::Fi => {
-            let nfc = super::finnish::normalize_nfc(text);
-            let mut out = read_lyrics(&nfc, &[&Pinyin, &Finnish, &Korean, &Russian, &Japanese, &Mandarin(zh)]);
+            let mut out = read(&super::finnish::normalize_nfc(text), &Finnish);
             super::finnish::adjust_boundaries(&mut out);
             out
         }

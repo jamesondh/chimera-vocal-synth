@@ -130,10 +130,14 @@ impl EnglishG2P {
 
     /// Text → phrases of segments.
     pub fn to_phrases(&self, text: &str) -> Vec<Phrase> {
-        let mut phrases: Vec<Phrase> = Vec::new();
         let normalized = expand_numbers(&normalize_apostrophes(text));
+        super::semitic::speech(&normalized, |s| self.latin_phrases(s))
+    }
+
+    fn latin_phrases(&self, text: &str) -> Vec<Phrase> {
+        let mut phrases: Vec<Phrase> = Vec::new();
         // split on phrase punctuation, keeping the delimiter
-        let parts = split_keeping(&normalized, is_phrase_punct);
+        let parts = split_keeping(text, is_phrase_punct);
         let mut words: Vec<String> = Vec::new();
         let mut flush = |delim: &str, words: &mut Vec<String>| {
             if words.is_empty() {

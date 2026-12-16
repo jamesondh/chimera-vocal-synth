@@ -645,6 +645,10 @@ pub fn lyrics_to_syllables(text: &str) -> Vec<Syllable> {
 pub fn to_phrases(text: &str) -> Vec<Phrase> {
     let nfc = normalize_nfc(text);
     let normalized = expand_numbers(&nfc.replace('’', "'"));
+    super::semitic::speech(&normalized, latin_phrases)
+}
+
+fn latin_phrases(text: &str) -> Vec<Phrase> {
     let mut phrases = Vec::new();
     let mut words: Vec<String> = Vec::new();
     let mut flush = |delim: &str, words: &mut Vec<String>| {
@@ -705,7 +709,7 @@ pub fn to_phrases(text: &str) -> Vec<Phrase> {
         };
         phrases.push(Phrase { segments: segs, intonation: Intonation::Statement, pause, words: said });
     };
-    for part in split_keeping(&normalized, is_phrase_punct) {
+    for part in split_keeping(text, is_phrase_punct) {
         if !part.is_empty() && part.chars().all(is_phrase_punct) {
             flush(&part, &mut words);
         } else {

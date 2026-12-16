@@ -2020,6 +2020,16 @@ input[type="range"]::-moz-range-thumb {
   gap: 4px;
 }
 
+.lang-pick {
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.niqqud-status {
+  font-size: 12px;
+  color: var(--ink);
+}
+
 .ipa-chip {
   text-transform: none;
   font-size: 12px;

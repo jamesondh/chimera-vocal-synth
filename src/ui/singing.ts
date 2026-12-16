@@ -7,6 +7,7 @@
  * Sing sings the same words to a tune (src/song): fitted to its phrases, planned whole (planSong)
  * and sent as one score. The words, their language, the tune, tempo and key are kept on the device.
  */
+import { pointHebrew, useNiqqud } from "./niqqud.ts";
 import { create } from "zustand";
 import { engine } from "../audio/AudioEngine.ts";
 import { inPlugin, setParam } from "../audio/pluginBridge.ts";
@@ -33,7 +34,7 @@ export const roll: { notes: RollNote[] } = { notes: [] };
 
 export const DEFAULT_LYRICS = "Hello there, I am a voice made of air.";
 /** the opening words in each language (choosing the other language swaps one for the other) */
-const DEFAULT_LYRICS_OF: Record<Lang, string> = { en: DEFAULT_LYRICS, tr: "Merhaba, ben havadan yapılmış bir sesim.", fi: "Hei, olen ilmasta tehty ääni." };
+const DEFAULT_LYRICS_OF: Record<Lang, string> = { en: DEFAULT_LYRICS, tr: "Merhaba, ben havadan yapılmış bir sesim.", fi: "Hei, olen ilmasta tehty ääni.", he: "שלום עולם!" };
 
 /** sung when the lyrics are empty */
 const AH: Syllable = { text: "ah", onset: [], nucleus: { ipa: "ɑ", stress: 1 }, coda: [], wordEnd: true, phraseEnd: false };
@@ -81,7 +82,7 @@ function kept(): { lyrics: string; lang: Lang; tune: string; tempo: number; key:
     if (!k) return d;
     return {
       lyrics: typeof k.lyrics === "string" ? k.lyrics : d.lyrics,
-      lang: k.lang === "tr" || k.lang === "fi" ? k.lang : d.lang,
+      lang: k.lang === "tr" || k.lang === "fi" || k.lang === "he" ? k.lang : d.lang,
       tune: TUNES.some((t) => t.id === k.tune) ? (k.tune as string) : d.tune,
       tempo: typeof k.tempo === "number" && k.tempo >= 0.5 && k.tempo <= 1.5 ? k.tempo : d.tempo,
       key: typeof k.key === "number" && Math.abs(k.key) <= 12 ? Math.round(k.key) : d.key,
@@ -136,15 +137,16 @@ export const useSing = create<SingState>((set, get) => ({
     else engine.setSungVibrato(cents);
   },
   setTune: (id) => {
-    const words = TUNES.find((t) => t.id === id)?.lyrics;
+    const tune = TUNES.find((t) => t.id === id);
+    const words = tune?.lyrics;
+    const songLang = tune?.lang ?? "en";
     const { lyrics, lang } = get();
     const asWritten = TUNES.some((t) => t.lyrics === lyrics);
     if (words !== undefined) {
-      // a demo song brings its words, in English or a script of its own; the player's own words
-      // and language come back with a mood
+      // A demo song brings its own words and language. A mood restores the player’s choices.
       if (!asWritten) ownWords = { lyrics, lang };
-      if (lyrics !== words || lang !== "en") {
-        set({ lang: "en" });
+      if (lyrics !== words || lang !== songLang) {
+        set({ lang: songLang });
         get().setLyrics(words);
       }
     } else if (asWritten && ownWords !== null) {
@@ -168,6 +170,32 @@ useSing.subscribe((s, p) => {
   }
 });
 
+// Refresh live-key syllables after the user pauses typing. The editor keeps its original text.
+let niqqudTimer: ReturnType<typeof setTimeout> | undefined;
+function refreshHebrewLyrics() {
+  clearTimeout(niqqudTimer);
+  const { lyrics, lang } = useSing.getState();
+  if (inPlugin || lang !== "he") return;
+  if (!useNiqqud.getState().enabled) {
+    useSing.setState({ syllables: lyricsToSyllables(lyrics, lang), cursor: 0 });
+    return;
+  }
+  niqqudTimer = setTimeout(async () => {
+    const pointed = await pointHebrew(lyrics);
+    const current = useSing.getState();
+    if (current.lyrics !== lyrics || current.lang !== lang || !useNiqqud.getState().enabled) return;
+    const syllables = lyricsToSyllables(pointed, lang);
+    useSing.setState({ syllables, cursor: Math.min(current.cursor, Math.max(0, syllables.length - 1)) });
+  }, 300);
+}
+useSing.subscribe((s, before) => {
+  if (s.lang !== before.lang || s.lyrics !== before.lyrics) refreshHebrewLyrics();
+});
+useNiqqud.subscribe((s, before) => {
+  if (s.enabled !== before.enabled) refreshHebrewLyrics();
+});
+if (atLoad.lang === "he" && useNiqqud.getState().enabled) refreshHebrewLyrics();
+
 /**
  * Load what the lyrics' front ends need (the pronouncing dictionary; the Mandarin lexicon when there
  * are Han characters), then re-read the lyrics with it (the cursor stays).
@@ -182,6 +210,7 @@ export function ensureDictionary(): void {
   // a failed load leaves the rest working (letter-to-sound rules for English)
   void Promise.allSettled(needs).then(() => {
     const s = useSing.getState();
+    if (s.lang === "he" && useNiqqud.getState().enabled) { refreshHebrewLyrics(); return; }
     const syllables = lyricsToSyllables(s.lyrics, s.lang);
     useSing.setState({ syllables, cursor: Math.min(s.cursor, Math.max(0, syllables.length - 1)) });
   });
@@ -414,7 +443,7 @@ export async function playTune(id: string, body: BodyMix, ready?: () => Promise<
   const token = demoToken;
   await ready?.();
   // Turkish reads by rule: no English dictionary to wait for
-  if (useSing.getState().lang === "en")
+  if (["en", "he"].includes(useSing.getState().lang))
     try {
       await g2p.load();
     } catch {
@@ -424,7 +453,9 @@ export async function playTune(id: string, body: BodyMix, ready?: () => Promise<
   if (token !== demoToken) return false;
   const st = useSing.getState();
   // read again: the dictionary may have arrived since the words were typed
-  const own = lyricsToSyllables(st.lyrics, st.lang);
+  const text = st.lang === "he" && useNiqqud.getState().enabled ? await pointHebrew(st.lyrics) : st.lyrics;
+  if (token !== demoToken || st.lyrics !== useSing.getState().lyrics || st.lang !== useSing.getState().lang) return false;
+  const own = lyricsToSyllables(text, st.lang);
   const words = own.length ? own : lyricsToSyllables(la(tune), st.lang);
   const shift = tune.octave[nearestBody(body)] * 12 + st.key;
   // a demo song's own words, unedited: a syllable to each note as written (as `chimera render song`)

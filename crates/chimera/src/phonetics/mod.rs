@@ -16,6 +16,7 @@ pub mod korean;
 pub mod mandarin;
 pub mod planner;
 pub mod russian;
+mod semitic;
 pub mod sing;
 pub mod songs;
 pub mod syllables;
