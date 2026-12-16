@@ -465,7 +465,7 @@ const WORDS: &[(&str, &str)] = &[
     ("drei", "dʁaɪ"), ("vier", "fiːɐ̯"), ("fünf", "fynf"), ("sechs", "zɛks"), ("sieben", "ˈziːbən"),
     ("acht", "axt"), ("neun", "nɔɪn"), ("zehn", "tseːn"),
     // Partizipien: die Vorsilbenregel greift erst ab drei Vokalen, und "ge" allein ist zu unsicher
-    ("hoch", "hoːx"), ("sprache", "ˈʃpʁaːxə"),
+    ("hoch", "hoːx"), ("sprache", "ˈʃpʁaːxə"), ("sprach", "ʃpʁaːx"), ("sprachen", "ˈʃpʁaːxən"),
     ("bequem", "bəˈkveːm"), ("bewegt", "bəˈveːkt"), ("belegt", "bəˈleːkt"),
     ("denn", "dɛn"), ("wenn", "vɛn"), ("gegen", "ˈgeːgən"),
     ("sagt", "zaːkt"), ("sagst", "zaːkst"), ("sagte", "ˈzaːktə"),

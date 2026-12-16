@@ -227,6 +227,10 @@ fn common_words_the_rules_missed() {
     assert_eq!(w("euch"), "ɔɪç");
     assert_eq!(sung("sagt"), "ˈzakt[sagt]");
     assert!(lyrics_to_syllables("sagt")[0].nucleus.dur > lyrics_to_syllables("hat")[0].nucleus.dur, "sagt is long");
+    // sprach and Sprachen keep the long a the ch rule would shorten (as Sprache does)
+    let a = |w: &str| lyrics_to_syllables(w)[0].nucleus.dur;
+    assert!(a("sprach") > a("Bach"), "sprach is long");
+    assert!(a("Sprachen") > a("machen"), "Sprachen is long");
 }
 
 #[test]
