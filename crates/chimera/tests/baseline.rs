@@ -11,6 +11,10 @@ fn opts() -> PlanOptions {
     PlanOptions { body: BodyMix::MALE, t0: 0.0, ..Default::default() }
 }
 
+fn song_opts() -> SongOptions {
+    SongOptions { body: BodyMix::MALE, bpm: 120.0, t0: 0.3, vibrato: 0.0 }
+}
+
 #[test]
 fn english_baseline_matches_raw_segments_and_syllables() {
     let en = FrontEndBaseline::english();
@@ -76,12 +80,13 @@ fn oral_envelope_selectively_overrides_ramps_speed_and_release_hold() {
 
     // Sing (`plan_song`) propagates oral_envelope.
     let syl = neutral.syllable("la", vec![neutral.sung_consonant("l", None)], neutral.sung_vowel("ɑ"), vec![]);
-    let song = plan_song(&[SungNote { midi: 60.0, beats: 1.0, syl: syl.clone() }], &SongOptions { body: BodyMix::MALE, ..Default::default() });
+    let song = plan_song(&[SungNote { midi: 60.0, beats: 1.0, syl: syl.clone() }], &song_opts());
     let s_l = song
         .gestures
         .iter()
         .find(|g| g.label_str() == "l" && g.targets.has(ArticKey::TtY))
         .expect("sung neutral l gesture");
+    assert!(s_l.t0.is_finite() && s_l.t1.is_finite());
     assert!((s_l.ramp_in - 0.015).abs() < 1e-9);
     assert!((s_l.release_hold.unwrap() - 0.0).abs() < 1e-9);
 
@@ -119,7 +124,7 @@ fn alveolar_fronting_opt_out_removes_automatic_tbx_tby_gesture() {
     assert!(!has_fronting(&nf_plan.gestures, "n"));
 
     let syl = no_front.syllable("nu", vec![no_front.sung_consonant("n", None)], no_front.sung_vowel("u"), vec![]);
-    let song = plan_song(&[SungNote { midi: 60.0, beats: 1.0, syl: syl.clone() }], &SongOptions { body: BodyMix::MALE, ..Default::default() });
+    let song = plan_song(&[SungNote { midi: 60.0, beats: 1.0, syl: syl.clone() }], &song_opts());
     assert!(!has_fronting(&song.gestures, "n"));
 
     let live_syl = LiveSyllable::from(&syl);
@@ -245,7 +250,7 @@ fn selective_composition_and_mixed_language_isolation() {
             SungNote { midi: 60.0, beats: 1.0, syl: en_syl },
             SungNote { midi: 62.0, beats: 1.0, syl: nu_syl },
         ],
-        &SongOptions { body: BodyMix::MALE, ..Default::default() },
+        &song_opts(),
     );
     // English /t/ still has English's alveolar fronting (strength 1.2) and 45 ms release hold.
     let en_t_dom = song.gestures.iter().find(|g| g.label_str() == "t" && g.targets.has(ArticKey::TtY)).unwrap();
@@ -409,8 +414,9 @@ fn rate_scaling_live_coda_and_syllabic_consonant_propagate_baseline_options() {
 
     // Syllabic consonant nucleus (e.g. hummed /n/) keeps its oral_envelope and nasal_anticipation.
     let hum = n.syllable("n", vec![], n.sung_consonant("n", None), vec![]);
-    let hum_song = plan_song(&[SungNote { midi: 60.0, beats: 1.0, syl: hum }], &SongOptions { body: BodyMix::MALE, ..Default::default() });
+    let hum_song = plan_song(&[SungNote { midi: 60.0, beats: 1.0, syl: hum }], &song_opts());
     let hum_v = hum_song.gestures.iter().find(|g| g.label_str() == "velum").unwrap();
+    assert!(hum_v.t0.is_finite() && hum_v.t1.is_finite());
     assert!((hum_v.ramp_in - 0.02).abs() < 1e-9);
 }
 
