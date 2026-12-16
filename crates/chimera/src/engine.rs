@@ -8,6 +8,7 @@
 //!   each sub-block boundary, so the output does not depend on the host's block size.
 //! - Rendering, gestures, releases, artic/source/gate changes and beat edits allocate nothing once
 //!   warm. A body or creature switch builds a new airway network (it allocates).
+//! - An engine may sleep when idle (`set_sleep`, off by default): see there.
 
 use crate::anatomy::human::{ArticPatch, BodyMix, BodyName};
 use crate::control::beat_player::BeatPlayer;
@@ -98,6 +99,8 @@ impl Engine {
         &self.voice
     }
 
+    /// The voice itself. A change made through it doesn't wake a sleeping engine (see
+    /// [`Engine::set_sleep`]): set targets through the engine's own setters.
     pub fn voice_mut(&mut self) -> &mut HumanVoice {
         &mut self.voice
     }

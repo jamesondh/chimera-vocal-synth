@@ -228,3 +228,71 @@ fn a_bend_set_while_asleep_is_in_the_next_note() {
     let (pa, pb) = (period(&a[9600..]), period(&b[9600..]));
     assert!((FS / pa as f64 - 165.0).abs() < 5.0 && pa.abs_diff(pb) <= 2, "periods {pa} vs {pb} samples");
 }
+
+/// Commands at fixed samples (breath, a posture, breath let go), rendered in chunks of `chunk`.
+fn session(sleep: bool, chunk: usize) -> (Vec<f32>, usize) {
+    use chimera::phonetics::planner::vowel_table;
+    let mut e = Engine::new(FS);
+    e.set_sleep(sleep);
+    let i = vowel_table()["male"]["i"].artic;
+    let n = (6.0 * FS) as usize;
+    let mut out = vec![0.0f32; n];
+    let at = [(72_001usize, 0), (96_037, 1), (120_000, 2), (168_011, 0), (192_005, 2)];
+    let mut asleep_from = usize::MAX;
+    let mut pos = 0;
+    while pos < n {
+        let mut end = (pos + chunk).min(n);
+        if let Some(&(t, _)) = at.iter().find(|(t, _)| *t > pos && *t < end) {
+            end = t;
+        }
+        for &(t, what) in &at {
+            if t == pos {
+                match what {
+                    0 => e.set_gate(1.0),
+                    1 => e.set_artic(&i, None),
+                    _ => e.set_gate(0.0),
+                }
+            }
+        }
+        e.render(&mut out[pos..end]);
+        if e.asleep() && asleep_from == usize::MAX {
+            asleep_from = end;
+        }
+        if !e.asleep() {
+            asleep_from = usize::MAX;
+        }
+        pos = end;
+    }
+    (out, asleep_from)
+}
+
+#[test]
+fn asleep_or_not_the_output_does_not_depend_on_the_block_size() {
+    let (a, slept) = session(true, 128);
+    assert!(slept < a.len(), "it fell asleep at the end");
+    for chunk in [1usize, 37, 100, 1000] {
+        let (b, _) = session(true, chunk);
+        assert!(a == b, "chunks of {chunk} differ from chunks of 128");
+    }
+}
+
+#[test]
+fn sleep_cuts_nothing_off_a_release_tail() {
+    // breath from the start, let go at 1 s: with and without sleep the same, bit for bit, until it
+    // falls asleep, and silent after, where the one that runs on is under −100 dBFS
+    let tail = |sleep: bool| {
+        let mut e = Engine::new(FS);
+        e.set_sleep(sleep);
+        e.set_gate(1.0);
+        let mut out = render(&mut e, 1.0);
+        e.set_gate(0.0);
+        out.extend(render(&mut e, 3.0));
+        (out, e.asleep())
+    };
+    let ((on, asleep), (off, _)) = (tail(true), tail(false));
+    assert!(asleep);
+    let parted = on.iter().zip(&off).position(|(a, b)| a != b).unwrap_or(on.len());
+    assert!(parted > FS as usize + (0.5 * FS) as usize, "the outputs part at {parted}, within half a second of the release");
+    assert!(on[parted..].iter().all(|x| *x == 0.0));
+    assert!(off[parted..].iter().all(|x| x.abs() < 1e-5), "the tail it cut was audible");
+}
