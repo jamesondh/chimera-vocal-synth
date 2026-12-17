@@ -39,6 +39,7 @@ use chimera::control::score::{Gesture, Label, N_CONTROL, Targets};
 use chimera::engine::{Engine, MAX_SCHEDULE};
 use chimera::phonetics::beatbox::{BeatStep, MAX_BEAT_STEPS};
 use chimera::voice::human_voice::{SourcePatch, TELE_LABELS, VoiceTelemetry};
+use chimera::voice::throat::{THROAT_FRAMES, Throat, ThroatMode};
 
 pub const GESTURE_RECORD: usize = 272;
 pub const STEP_RECORD: usize = 48;
@@ -125,6 +126,7 @@ pub struct Handle {
     /// N_ARTIC values (NaN: absent) for `engine_set_artic`; also source values for `engine_set_source`
     values: Vec<f64>,
     tele: VoiceTelemetry,
+    throat: [[f32; 4]; THROAT_FRAMES],
     /// the flat telemetry block (see `engine_telemetry`)
     tele_block: Vec<f64>,
     /// active gesture labels: up to 4 × (length byte + 24 bytes)
@@ -143,6 +145,7 @@ pub extern "C" fn engine_new(sample_rate: f64) -> *mut Handle {
         gestures: Vec::with_capacity(MAX_SCHEDULE),
         values: vec![f64::NAN; 32],
         tele: VoiceTelemetry::default(),
+        throat: [[0.0; 4]; THROAT_FRAMES],
         tele_block: Vec::with_capacity(TELE_HEADER + 1024),
         tele_labels: vec![0u8; TELE_LABELS],
         ctele: None,
@@ -258,6 +261,41 @@ pub unsafe extern "C" fn engine_set_source(h: *mut Handle) {
         brightness: opt(v[11]),
     };
     h.engine.set_source(&p);
+}
+
+/// Set the human voice's supraglottal movement independently of source patches.
+///
+/// # Safety
+/// `h` must be a live handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn engine_set_throat(h: *mut Handle, mode: u32, amount: f64, tuning: f64, coupling: f64) {
+    use ThroatMode::*;
+    let mode = match mode {
+        1 => Rasp,
+        2 => Undertone,
+        3 => Growl,
+        4 => Rattle,
+        5 => DeathGrowl,
+        _ => Off,
+    };
+    handle!(h).engine.voice_mut().set_throat(Throat { mode, amount, tuning, coupling });
+}
+
+/// 256 frames of four interleaved f32 values. See `THROAT_FRAMES`.
+/// A null pointer means no trace was requested by the performer.
+///
+/// # Safety
+/// `h` must be a live handle. Copy the data before calling back into the engine.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn engine_throat_trace(h: *mut Handle) -> *const f32 {
+    let h = handle!(h);
+    let v = h.engine.voice();
+    let settings = v.throat();
+    if settings.mode == ThroatMode::Off || settings.amount == 0.0 {
+        return core::ptr::null();
+    }
+    v.throat_trace(&mut h.throat);
+    h.throat.as_ptr().cast()
 }
 
 /// # Safety
