@@ -95,6 +95,34 @@ pub struct Segment {
     /// gives a whole English plan (`PlanOptions::english_speech`)
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub english: bool,
+    /// optional overrides for a consonant's dominant oral gesture envelope (ramp-in, ramp-out,
+    /// articulator speed, post-release speed hold); None keeps the planner's existing defaults
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub oral_envelope: Option<OralEnvelope>,
+}
+
+/// Optional overrides for a consonant's dominant oral gesture envelope in [`planner`]
+/// (trills use their own fixed strike gestures and ignore this field).
+/// Every `None` field keeps the planner's existing default (`0.03 s` ramp-in, `0.018 s` / `0.03 s`
+/// ramp-out, per-manner speed, `0.045 s` release hold). Non-finite values fall back to defaults,
+/// and finite values are clamped to safe bounds (`ramp_in`/`ramp_out` in `0.001..=2.0` s,
+/// `release_hold` in `0.0..=2.0` s, `speed` in `1.0..=2.5`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OralEnvelope {
+    /// gesture ramp-in time (s); None: 0.03 s
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ramp_in: Option<f64>,
+    /// gesture ramp-out time (s); None: 0.03 s (body-only) or 0.018 s
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ramp_out: Option<f64>,
+    /// articulator speed multiplier; None: planner's per-manner speed (e.g. 1.3 / 1.55).
+    /// Dorsal (`body_only`) consonants scale the speed delta by 0.35 (`1 + (speed - 1) * 0.35`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speed: Option<f64>,
+    /// post-release elevated-speed hold (s); None: 0.045 s
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub release_hold: Option<f64>,
 }
 
 impl Segment {
