@@ -119,7 +119,19 @@ impl EnglishG2P {
 
     /// Text → phrases of segments.
     pub fn to_phrases(&self, text: &str) -> Vec<Phrase> {
-        let mut phrases: Vec<Phrase> = Vec::new();
+        let mut phrases = Vec::new();
+        self.for_each_phrase(&text.to_lowercase(), |_, _| None, |phrase, _| phrases.push(phrase));
+        phrases
+    }
+
+    /// Let the style see the spelling and neighbours before allophones and the
+    /// delimiter before deciding whether this is a continuation or a stop.
+    pub(super) fn for_each_phrase(
+        &self,
+        text: &str,
+        name: fn(&[String], usize) -> Option<Vec<Segment>>,
+        mut say: impl FnMut(Phrase, &str),
+    ) {
         let normalized = expand_numbers(&normalize_apostrophes(text));
         // split on phrase punctuation, keeping the delimiter
         let parts = split_keeping(&normalized, is_phrase_punct);
@@ -132,12 +144,12 @@ impl EnglishG2P {
             // the words said: a token with no sound ("--", a lone apostrophe) is left out, so
             // the n-th word ends at the n-th word end
             let mut said: Vec<String> = Vec::new();
-            for w in words.iter() {
-                let mut ws = self.word(w, true);
+            for (i, w) in words.iter().enumerate() {
+                let mut ws = name(words, i).unwrap_or_else(|| self.word(w, true));
                 let Some(last) = ws.last_mut() else { continue };
                 last.word_end = Some(true);
                 segs.append(&mut ws);
-                said.push(w.clone());
+                said.push(w.to_ascii_lowercase());
             }
             apply_allophones(&mut segs);
             let q = delim.contains('?');
@@ -150,19 +162,19 @@ impl EnglishG2P {
             };
             words.clear();
             if !segs.is_empty() {
-                phrases.push(Phrase { segments: segs, intonation: if q { Intonation::Question } else { Intonation::Statement }, pause, words: said });
+                say(Phrase { segments: segs, intonation: if q { Intonation::Question } else { Intonation::Statement }, pause, words: said }, delim);
             }
         };
         for part in &parts {
             if !part.is_empty() && part.chars().all(is_phrase_punct) {
                 flush(part, &mut words);
             } else {
-                let lower = part.to_lowercase();
-                words.extend(lower.split(|c: char| !(c.is_ascii_lowercase() || c == '\'' || c == '-')).filter(|w| !w.is_empty()).map(str::to_string));
+                words.extend(part.split(|c: char| !(c.is_ascii_alphabetic() || c == '\'' || c == '-'))
+                    .filter(|w| !w.is_empty())
+                    .map(str::to_string));
             }
         }
         flush("", &mut words);
-        phrases
     }
 
     /// One word → segments with lexical stress. `reduce`: weak forms of function words (speech).
@@ -247,7 +259,7 @@ fn push_seg(segs: &mut Vec<Segment>, ipa: &str) {
 
 /// Appends the English `'s`/`s'` voicing allomorph: /ɪz/ after sibilants, /s/ after voiceless
 /// obstruents, /z/ otherwise.
-fn append_s(segs: &mut Vec<Segment>) {
+pub(super) fn append_s(segs: &mut Vec<Segment>) {
     match segs.last().map(|s| s.ipa.as_str()) {
         Some(last) if is_sibilant(last) => {
             push_seg(segs, "ɪ");
