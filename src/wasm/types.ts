@@ -153,6 +153,17 @@ export interface VoiceTelemetry {
   active: string[];
 }
 
+export interface OralEnvelope {
+  /** gesture ramp-in time (s, clamped to 0.001..2.0); unset: 0.03 s */
+  rampIn?: number;
+  /** gesture ramp-out time (s, clamped to 0.001..2.0); unset: 0.03 s (body-only) or 0.018 s */
+  rampOut?: number;
+  /** articulator speed multiplier (clamped to 1.0..2.5; dorsal consonants scale delta by 0.35); unset: per-manner speed */
+  speed?: number;
+  /** post-release elevated-speed hold (s, clamped to 0..2.0); unset: 0.045 s */
+  releaseHold?: number;
+}
+
 export interface Segment {
   ipa: string;
   dur?: number;
@@ -179,6 +190,8 @@ export interface Segment {
   glide?: number;
   /** a long sound: this many times the duration rules' length (Turkish's vowel before ğ) */
   length?: number;
+  /** optional overrides for a consonant's dominant oral gesture envelope; unset: planner's existing defaults */
+  oralEnvelope?: OralEnvelope;
 }
 
 /** What the engine will not say as written in a piece of IPA text (see `skippedIpa`). */

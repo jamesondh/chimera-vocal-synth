@@ -305,3 +305,240 @@ fn labial_nasal_and_gn_assimilation() {
     let sung_mag = lyrics_to_syllables("magneetti");
     assert_eq!(sung_mag[0].coda.last().map(|s| s.ipa.as_str()), Some("ŋ"));
 }
+
+#[test]
+fn finnish_lateral_is_tip_only_fast_and_uses_custom_envelope() {
+    use chimera::anatomy::human::{ArticKey, BODY_MALE};
+    use chimera::control::score::ControlKey;
+    use chimera::phonetics::OralEnvelope;
+    use chimera::phonetics::durations::inherent_ms;
+    use chimera::phonetics::sing::{LiveNoteOn, LiveSyllable, plan_note_on_into};
+
+    let want_env = OralEnvelope {
+        ramp_in: Some(0.020),
+        ramp_out: Some(0.004),
+        speed: Some(2.4),
+        release_hold: Some(0.0),
+    };
+    let body = BodyMix::from("male");
+    let fi_l = phoneme("l̪", body).expect("Finnish l̪");
+    assert_eq!(fi_l.place, "dental");
+    assert_eq!(fi_l.dominant, &[ArticKey::TtX, ArticKey::TtY, ArticKey::Lateral]);
+    assert_eq!(fi_l.targets.get(ArticKey::TtX), Some(6.45));
+    assert_eq!(fi_l.targets.get(ArticKey::TtY), Some(9.55));
+    assert_eq!(fi_l.targets.get(ArticKey::Lateral), Some(1.0));
+    assert_eq!(fi_l.dur, 0.055);
+    for forbidden in [
+        ArticKey::TbX,
+        ArticKey::TbY,
+        ArticKey::Root,
+        ArticKey::Jaw,
+        ArticKey::LipAp,
+        ArticKey::LipProt,
+        ArticKey::LipWidth,
+    ] {
+        assert_eq!(fi_l.targets.get(forbidden), None, "l̪ must stay tip-only without {forbidden:?}");
+    }
+    assert_eq!(inherent_ms("l̪"), Some((50.0, 32.0)));
+
+    // English /l/ is untouched.
+    let en_l = phoneme("l", body).expect("English l");
+    assert_eq!(en_l.place, "alveolar");
+    assert_eq!(inherent_ms("l"), Some((80.0, 40.0)));
+
+    // Both Speak and Sing set `oral_envelope` on every `l̪` (onset, coda, geminate, post-stop)
+    // and leave every other consonant unset (`None`).
+    for sample in ["laulun", "kylmä", "tulli", "Revontulet leiskuvat"] {
+        for seg in to_phrases(sample).into_iter().flat_map(|p| p.segments) {
+            if seg.ipa == "l̪" {
+                assert_eq!(seg.oral_envelope, Some(want_env), "spoken {sample}");
+            } else {
+                assert_eq!(seg.oral_envelope, None, "spoken {sample} seg {}", seg.ipa);
+            }
+        }
+        for syl in lyrics_to_syllables(sample) {
+            for seg in syl.onset.iter().chain(syl.coda.iter()) {
+                if seg.ipa == "l̪" {
+                    assert_eq!(seg.oral_envelope, Some(want_env), "sung {sample}");
+                } else {
+                    assert_eq!(seg.oral_envelope, None, "sung {sample} seg {}", seg.ipa);
+                }
+            }
+        }
+    }
+
+    // Single vs geminate /l/ timing in Speak: nimble <60 ms single vs >1.9× geminate.
+    let l_dur = |text: &str| {
+        let inputs: Vec<_> = to_phrases(text)
+            .into_iter()
+            .map(|p| chimera::phonetics::planner::PhraseInput { segments: p.segments, intonation: Some(p.intonation), pause: Some(p.pause) })
+            .collect();
+        let plan = plan_phrases(&inputs, &PlanOptions { body, t0: 0.0, ..Default::default() });
+        let seg = plan.segments.iter().find(|s| s.ipa == "l̪").expect("l̪ segment");
+        seg.t1 - seg.t0
+    };
+    let single = l_dur("tuli");
+    let geminate = l_dur("tulli");
+    assert!(single < 0.060, "expected fast single l̪ (<60 ms), got {single:.4}s");
+    assert!(geminate > single * 1.9, "expected clear geminate contrast: single={single:.4}s geminate={geminate:.4}s");
+
+    // Planned `l̪` gestures in Speak, Sing, and Live notes carry finite times, the crisp envelope,
+    // and no tongue-body/root/lip targets.
+    let laulun_inputs: Vec<_> = to_phrases("laulun")
+        .into_iter()
+        .map(|p| chimera::phonetics::planner::PhraseInput { segments: p.segments, intonation: Some(p.intonation), pause: Some(p.pause) })
+        .collect();
+    let laulun_plan = plan_phrases(&laulun_inputs, &PlanOptions { body, t0: 0.0, ..Default::default() });
+    let sung = lyrics_to_syllables("laulun");
+    let live_syl = LiveSyllable::from(&sung[0]);
+    let sung_notes: Vec<_> = sung.into_iter().map(|syl| SungNote { midi: 52.0, beats: 0.75, syl }).collect();
+    let sung_plan = plan_song(&sung_notes, &SongOptions { body, bpm: 120.0, t0: 0.3, vibrato: 0.0 });
+    let mut live_out = Vec::with_capacity(64);
+    plan_note_on_into(&live_syl, 52.0, &LiveNoteOn { body, vibrato: 0.0, tag: 1.0, legato_from: None }, &mut live_out);
+
+    for (mode, gestures, want_count) in [
+        ("Speak", &laulun_plan.gestures[..], 2),
+        ("Sing", &sung_plan.gestures[..], 2),
+        ("Live", &live_out[..], 1),
+    ] {
+        let l_gestures: Vec<_> = gestures.iter().filter(|g| g.label_str() == "l̪").collect();
+        assert_eq!(l_gestures.len(), want_count, "expected {want_count} l̪ gesture(s) in {mode}");
+        for g in &l_gestures {
+            assert!(g.t0.is_finite() && g.t1.is_finite(), "{mode} non-finite gesture times: {}..{}", g.t0, g.t1);
+            assert!((g.ramp_in - 0.020).abs() < 1e-9, "{mode} ramp_in={}", g.ramp_in);
+            assert!((g.ramp_out - 0.004).abs() < 1e-9, "{mode} ramp_out={}", g.ramp_out);
+            assert!((g.speed.unwrap() - 2.4).abs() < 1e-9, "{mode} speed={:?}", g.speed);
+            assert!((g.release_hold.unwrap() - 0.0).abs() < 1e-9, "{mode} release_hold={:?}", g.release_hold);
+            for k in [ArticKey::TbX, ArticKey::TbY, ArticKey::Root, ArticKey::LipProt] {
+                assert_eq!(g.targets.get(ControlKey::Artic(k)), None, "{mode} l̪ must not target {k:?}");
+            }
+        }
+    }
+
+    // Renders finitely at a 16 kHz Bluetooth headset sample rate from the scheduled plan alone.
+    let mut voice = chimera::voice::human_voice::HumanVoice::new(16000.0, BODY_MALE, 4);
+    voice.schedule(&laulun_plan.gestures);
+    let mut buf = [0.0f32; 256];
+    let mut peak = 0.0f32;
+    for _ in 0..40 {
+        voice.render(&mut buf);
+        for &x in &buf {
+            assert!(x.is_finite(), "non-finite sample rendering Finnish l̪ at 16 kHz");
+            peak = peak.max(x.abs());
+        }
+    }
+    assert!(peak > 1e-4, "expected audible output rendering Finnish l̪ at 16 kHz, peak={peak}");
+}
+
+#[test]
+fn oral_envelope_partial_clamping_rate_live_coda_and_serde() {
+    use chimera::anatomy::human::{ArticKey, BODY_MALE};
+    use chimera::phonetics::planner::plan_utterance;
+    use chimera::phonetics::sing::{LiveNoteOn, LiveSyllable, plan_note_off_into, plan_note_on_into};
+    use chimera::phonetics::{OralEnvelope, Segment, Syllable};
+    use chimera::voice::human_voice::{HumanVoice, oversample_for};
+
+    let body = BodyMix::MALE;
+    let opts = PlanOptions { body, t0: 0.0, ..Default::default() };
+
+    // Default Segment omits oralEnvelope in JSON; populated envelope round-trips in camelCase.
+    let bare = Segment::new("l");
+    assert_eq!(serde_json::to_string(&bare).unwrap(), r#"{"ipa":"l"}"#);
+    let mut partial = Segment::new("l");
+    partial.oral_envelope = Some(OralEnvelope { release_hold: Some(0.0), ..Default::default() });
+    let json = serde_json::to_string(&partial).unwrap();
+    assert!(json.contains("oralEnvelope") && json.contains("releaseHold"));
+    assert_eq!(serde_json::from_str::<Segment>(&json).unwrap(), partial);
+
+    // Partial override changes only release_hold while keeping default ramps & speed.
+    let p_plan = plan_utterance(&[partial, Segment::new("ɑ")], &opts);
+    let p_l = p_plan.gestures.iter().find(|g| g.label_str() == "l" && g.targets.has(ArticKey::TtY)).unwrap();
+    assert!((p_l.ramp_in - 0.03).abs() < 1e-9);
+    assert!((p_l.ramp_out - 0.018).abs() < 1e-9);
+    assert!((p_l.speed.unwrap() - 1.3).abs() < 1e-9);
+    assert!((p_l.release_hold.unwrap() - 0.0).abs() < 1e-9);
+
+    // Non-finite values fall back to defaults and speed clamps to <= 2.5 for 16 kHz stability.
+    let mut extreme = Segment::new("t");
+    extreme.dur = Some(0.06);
+    extreme.oral_envelope = Some(OralEnvelope {
+        ramp_in: Some(f64::INFINITY),
+        ramp_out: Some(f64::NAN),
+        speed: Some(100.0),
+        release_hold: Some(f64::INFINITY),
+    });
+    let ex_plan = plan_utterance(&[extreme, Segment::new("ɑ")], &opts);
+    let ex_t = ex_plan.gestures.iter().find(|g| g.label_str() == "t" && g.targets.has(ArticKey::TtY)).unwrap();
+    assert!((ex_t.ramp_in - 0.03).abs() < 1e-9);
+    assert!((ex_t.ramp_out - 0.018).abs() < 1e-9);
+    assert!((ex_t.speed.unwrap() - 2.5).abs() < 1e-9);
+    assert!((ex_t.release_hold.unwrap() - 0.045).abs() < 1e-9);
+    assert!(ex_plan.end.is_finite());
+
+    let mut voice = HumanVoice::new(16000.0, BODY_MALE, oversample_for(16000.0));
+    voice.score.add_all(&ex_plan.gestures);
+    let mut buf = vec![0.0f32; ((ex_plan.end + 0.15) * 16000.0) as usize];
+    for block in buf.chunks_mut(128) {
+        voice.render(block);
+    }
+    assert!(buf.iter().all(|x| x.is_finite()));
+
+    // Lower/upper bounds clamp cleanly (NEG_INFINITY falls back, negatives floor, >2.0 caps)
+    // and dorsal (body_only) consonants scale speed delta by 0.35.
+    let mut lo_hi = Segment::new("l");
+    lo_hi.oral_envelope = Some(OralEnvelope {
+        ramp_in: Some(-0.5),
+        ramp_out: Some(5.0),
+        speed: Some(0.2),
+        release_hold: Some(f64::NEG_INFINITY),
+    });
+    let lh_plan = plan_utterance(&[lo_hi, Segment::new("ɑ")], &opts);
+    let lh_l = lh_plan.gestures.iter().find(|g| g.label_str() == "l" && g.targets.has(ArticKey::TtY)).unwrap();
+    assert!((lh_l.ramp_in - 0.001).abs() < 1e-9);
+    assert!((lh_l.ramp_out - 2.0).abs() < 1e-9);
+    assert!((lh_l.speed.unwrap() - 1.0).abs() < 1e-9);
+    assert!((lh_l.release_hold.unwrap() - 0.045).abs() < 1e-9);
+
+    let mut dorsal = Segment::new("k");
+    dorsal.oral_envelope = Some(OralEnvelope { speed: Some(2.0), ..Default::default() });
+    let d_plan = plan_utterance(&[dorsal, Segment::new("ɑ")], &opts);
+    let d_k = d_plan.gestures.iter().find(|g| g.label_str() == "k" && g.targets.has(ArticKey::TbY)).unwrap();
+    assert!((d_k.speed.unwrap() - 1.35).abs() < 1e-9);
+
+    // Fast speech (`rate = 2.0`) scales custom OralEnvelope ramps cleanly.
+    let crisp = OralEnvelope { ramp_in: Some(0.015), ramp_out: Some(0.015), speed: Some(2.0), release_hold: Some(0.0) };
+    let mut fast_l = Segment::new("l̪");
+    fast_l.oral_envelope = Some(crisp);
+    let fast_plan = plan_utterance(&[fast_l.clone(), Segment::new("ɑ")], &PlanOptions { rate: Some(2.0), ..opts });
+    let fl = fast_plan.gestures.iter().find(|g| g.label_str() == "l̪").unwrap();
+    assert!((fl.ramp_in - 0.0075).abs() < 1e-9);
+    assert!((fl.ramp_out - 0.0075).abs() < 1e-9);
+
+    // Live coda release (`plan_note_off_into`), legato coda, and consonant nucleus preserve `oral_envelope`.
+    let coda_syl = Syllable { text: "al".into(), onset: vec![], nucleus: Segment::new("ɑ"), coda: vec![fast_l.clone()], ..Default::default() };
+    let live_coda = LiveSyllable::from(&coda_syl);
+    let mut off_out = Vec::with_capacity(64);
+    plan_note_off_into(&live_coda, 60.0, body, &mut off_out);
+    let off_l = off_out.iter().find(|g| g.label_str() == "l̪").unwrap();
+    assert!((off_l.ramp_in - 0.015).abs() < 1e-9);
+    assert!((off_l.release_hold.unwrap() - 0.0).abs() < 1e-9);
+
+    let next_syl = LiveSyllable::from(&Syllable { text: "a".into(), onset: vec![], nucleus: Segment::new("ɑ"), coda: vec![], ..Default::default() });
+    let mut leg_out = Vec::with_capacity(64);
+    plan_note_on_into(&next_syl, 62.0, &LiveNoteOn { body, vibrato: 0.0, tag: 2.0, legato_from: Some((live_coda, 60.0)) }, &mut leg_out);
+    let leg_l = leg_out.iter().find(|g| g.label_str() == "l̪").unwrap();
+    assert!((leg_l.ramp_in - 0.015).abs() < 1e-9);
+
+    let hum = Syllable { text: "l".into(), onset: vec![], nucleus: fast_l, coda: vec![], ..Default::default() };
+    let hum_song = plan_song(&[SungNote { midi: 60.0, beats: 1.0, syl: hum.clone() }], &SongOptions { body, bpm: 120.0, t0: 0.3, vibrato: 0.0 });
+    let hum_l = hum_song.gestures.iter().find(|g| g.label_str() == "l̪").unwrap();
+    assert!(hum_l.t0.is_finite() && hum_l.t1.is_finite());
+    assert!((hum_l.ramp_in - 0.015).abs() < 1e-9);
+
+    let live_hum = LiveSyllable::from(&hum);
+    let mut hum_live_out = Vec::with_capacity(64);
+    plan_note_on_into(&live_hum, 60.0, &LiveNoteOn { body, vibrato: 0.0, tag: 3.0, legato_from: None }, &mut hum_live_out);
+    let live_hum_l = hum_live_out.iter().find(|g| g.label_str() == "l̪").unwrap();
+    assert!((live_hum_l.ramp_in - 0.015).abs() < 1e-9);
+    assert!((live_hum_l.release_hold.unwrap() - 0.0).abs() < 1e-9);
+}
