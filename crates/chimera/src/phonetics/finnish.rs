@@ -29,7 +29,7 @@ use std::borrow::Cow;
 use super::english::{is_phrase_punct, split_keeping};
 use super::mandarin::MandarinLexicon;
 use super::syllables::{FrontEnd, Lang, lyrics_in};
-use super::{Intonation, Phrase, Segment, Syllable};
+use super::{Intonation, OralEnvelope, Phrase, Segment, Syllable};
 
 /// Spoken duration multiplier for a doubled Finnish consonant (`kk`, `tt`, `rr`, `ll`, …).
 const GEMINATE: f64 = 2.2;
@@ -191,6 +191,17 @@ fn sung_geminate_dur(ipa: &str) -> Option<f64> {
 /// `[tʰ]` breathy tail.
 const STOP_VOT: f64 = 0.012;
 
+/// Crisp oral gesture envelope for Finnish `/l/` (`l̪`), opting out of the planner's default
+/// consonant envelope (`0.03/0.018 s` ramps, `speed 1.3`, `0.045 s` release hold): a fast `4 ms`
+/// ramp-out with `speed 2.4` lets the tip release cleanly into `lu` (`luonto`, `kuuluttaa`) while
+/// a `20 ms` ramp-in keeps coda `/l/` (`hölmö`) clearly audible before a following labial/nasal.
+const FINNISH_L_ENVELOPE: OralEnvelope = OralEnvelope {
+    ramp_in: Some(0.020),
+    ramp_out: Some(0.004),
+    speed: Some(2.4),
+    release_hold: Some(0.0),
+};
+
 fn seg_consonant(ipa: &str) -> Segment {
     let stop = matches!(ipa, "p" | "t" | "t̪" | "k");
     Segment {
@@ -198,6 +209,7 @@ fn seg_consonant(ipa: &str) -> Segment {
         aspirated: stop.then_some(true),
         vot: stop.then_some(STOP_VOT),
         short_ramp: stop.then_some(true),
+        oral_envelope: (ipa == "l̪").then_some(FINNISH_L_ENVELOPE),
         ..Default::default()
     }
 }

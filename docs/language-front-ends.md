@@ -15,9 +15,24 @@ lyrics ──► router ──► FRONT END ──► syllables ──► BACK E
 ```
 
 **A front end is phonology; the back end is physics.** A front end decides what a word's sounds
-are: which phonemes, whether and how long a stop aspirates, how a tone bends the pitch. The back
-end realises whatever the syllables say and knows no language's rules. When a front end says
-nothing, the planner keeps English's defaults, which is why English output doesn't change.
+are: which phonemes, whether and how long a stop aspirates, how a tone bends the pitch, and what
+oral gesture envelope a consonant uses. The back end realises whatever the segments and syllables
+say and knows no language's rules. Any optional field a front end leaves unset falls back to the
+planner's legacy English-tuned defaults so English and previously tuned front ends stay
+byte-identical.
+
+A few English-tuned defaults remain hardcoded in the planner and duration rules until a language
+needs to override them (#232):
+- **Automatic alveolar tongue-body fronting (`planner.rs`):** alveolar stops, nasals, fricatives,
+  affricates and taps without an explicit `TbX` receive an automatic `TbX = 3.2, TbY = 7.4`
+  gesture (and closing-rhyme `-n` approaches in `sing.rs` use the same target).
+- **Anticipatory vowel nasalization (`planner.rs`):** nasals open the velum 20 ms early with a
+  50 ms ramp-in and hold longer before voiced stops (Beddor 2007).
+- **Spoken diphthong split (`planner.rs`):** spoken 2-part diphthongs split `55/45` (falling) or
+  `30/70` (rising); only sung diphthongs currently have `offglideShare` (`Syllable::offglide_share`).
+- **Spoken Klatt durations (`durations.rs`):** clause-final lengthening (`×1.4`), unstressed
+  minimum halving, and following-consonant voicing rules run whenever `Segment::dur` is `None`
+  (setting `Segment::dur` already bypasses them).
 
 This is the shared design for languages (#40), and the first steps of #32 live in it: the sounds
 Korean and Mandarin need (`ɕ ʑ tɕ dʑ tʂ dʐ ɥ`, step 3), aspiration as the front end's call
@@ -323,6 +338,13 @@ Every front end writes the same thing, one sung syllable per sounding note:
   80-90 ms after the beat (50 ms without a medial), `tests/medials.rs`. The apical vowels ɿ ʅ are
   calibrated vowels too.
 - A consonant may say its sung `"dur"` (s); unsaid, its spoken length × 0.8.
+- A consonant `Segment` (spoken, or a syllable's onset, coda, or consonant nucleus; trills keep
+  their own fixed strike gestures) may also say `"oralEnvelope": { "rampIn", "rampOut", "speed",
+  "releaseHold" }` to override its dominant oral gesture envelope (each unset field keeps the
+  planner's default: `0.03 s` ramp-in, `0.018 s` / `0.03 s` ramp-out, per-manner speed, `0.045 s`
+  release hold; finite values clamp to `0.001..=2.0` s for ramps, `0.0..=2.0` s for release hold,
+  and `1.0..=2.5` for speed for 16 kHz stability, with dorsal consonants scaling the speed delta
+  by `0.35`). Finnish uses this on `l̪` (`20 ms` ramp-in, `4 ms` ramp-out, `speed 2.4`, `releaseHold 0.0`).
 - `pitch`: bends at the note's start, middle or end (below).
 - `nasalLead`: on a closing rhyme (`closing`), nasalise this fraction of the vowel before its
   nasal coda (unsaid: none).
