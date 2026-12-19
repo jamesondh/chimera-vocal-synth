@@ -825,6 +825,13 @@ impl AirwayNetwork {
 
     /// Advance one internal sample. Returns radiated pressure (arbitrary units ∝ dU_rad/dt).
     pub fn step(&mut self) -> f64 {
+        self.step_with_jets(&[])
+    }
+
+    /// Thin, moving orifices (node, inverse opening in cm⁻²) affect the
+    /// jet losses only. The enclosing lumen still determines volume,
+    /// inertia, wall motion and whether the tract seals completely.
+    pub(crate) fn step_with_jets(&mut self, jets: &[(usize, f64)]) -> f64 {
         let n = self.n_nodes;
         let nb = self.n_branches;
         let t = self.t;
@@ -918,6 +925,12 @@ impl AirwayNetwork {
         self.psrc.fill(0.0);
         if !self.noise.is_empty() {
             self.compute_noise();
+        }
+
+        // Apply temporary throats only to the Borda–Carnot terms. The loop
+        // above rebuilds inv_amin from the base geometry every sample.
+        for &(k, inverse) in jets {
+            self.inv_amin[k] = self.inv_amin[k].max(inverse);
         }
 
         // 3) branches

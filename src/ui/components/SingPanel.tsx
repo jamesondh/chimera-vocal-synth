@@ -11,14 +11,20 @@ import { ActionBar, PrimaryButton } from "./ActionBar.tsx";
 import { Menu } from "./Controls.tsx";
 import { PianoRoll } from "./PianoRoll.tsx";
 import { SpectrumView } from "./SpectrumView.tsx";
+import { ThroatScope } from "./ThroatScope.tsx";
 import { Chip, Screen } from "./Screen.tsx";
 import { LangPick } from "./LangPick.tsx";
-import { EncoderPages } from "./Encoder.tsx";
+import { EncoderPages, type EncoderSpec } from "./Encoder.tsx";
 import { noteName } from "./VoiceControls.tsx";
 import type { InfoFn } from "./AnatomyView.tsx";
 
 /** epilarynx narrowing for the singer's ring (measured: +3 to +12 dB at 2.4–3.6 kHz, adult male) */
 const RING = 0.85;
+
+// Same order as engine_set_throat. Source controls (including Rough) stay independent.
+const TECHNIQUES = ["Clean", "Rasp", "Undertone", "Growl", "Rattle", "Death growl"];
+const throatOptions = TECHNIQUES.map((label, i) => ({ label, value: String(i) }));
+const percent = (v: number) => ({ value: String(Math.round(v * 100)), unit: "%" });
 
 /** the syllable being sung now: the tune's, or the one the held key is singing */
 function syllableNow(): string | null {
@@ -36,7 +42,9 @@ export const singInfo: InfoFn = (_m, _f, tele) => {
   if (tele && tele.t.voicing > 0.3) out.push(`Note ${noteName(tele.t.f0)} ${tele.t.f0.toFixed(0)} Hz`);
   const syl = syllableNow();
   if (syl) out.push(`Syllable ${syl}`);
-  out.push(useStore.getState().artic.epilarynx >= RING - 0.05 ? "Ring on" : "Ring off");
+  const { artic, throat } = useStore.getState();
+  const ring = artic.epilarynx >= RING - 0.05 ? "Ring on" : "Ring off";
+  out.push(throat.mode && throat.amount ? TECHNIQUES[throat.mode] + " / " + ring : ring);
   return out;
 };
 
@@ -100,6 +108,13 @@ function LyricsLang() {
 }
 
 function SongControls() {
+  const throat = useStore((s) => s.throat);
+  const setThroat = useStore((s) => s.setThroat);
+  const motion: EncoderSpec[] = throat.mode && !inPlugin ? [
+    { label: "Depth", value: throat.amount, min: 0, max: 1, onChange: (amount) => setThroat({ amount }), format: percent },
+    { label: "Stiffness", value: throat.tuning, min: -1, max: 1, onChange: (tuning) => setThroat({ tuning }), format: (v) => percent((1 + 0.22 * v) ** 2) },
+    { label: "Coupling", value: throat.coupling, min: 0, max: 1, onChange: (coupling) => setThroat({ coupling }), format: percent },
+  ] : [];
   const source = useStore((s) => s.source);
   const setSource = useStore((s) => s.setSource);
   const epilarynx = useStore((s) => s.artic.epilarynx);
@@ -138,7 +153,7 @@ function SongControls() {
             ]),
         {
           name: "Tone",
-          encoders: [{ label: "Bright", value: source.brightness, min: 0, max: 1, onChange: (v) => setSource({ brightness: v }), format: (v) => ({ value: String(Math.round(v * 100)), unit: "%" }) }],
+          encoders: [{ label: "Bright", value: source.brightness, min: 0, max: 1, onChange: (v) => setSource({ brightness: v }), format: percent }, ...motion],
         },
       ]}
     />
@@ -265,6 +280,17 @@ function SingActions() {
 
 /** Sing mode's right column: the song button, the pitch roll, the lyrics, the spectrum with the ring, the song voice, the keys. */
 export function SingRight() {
+  const throat = useStore((s) => s.throat);
+  const setThroat = useStore((s) => s.setThroat);
+  const [scope, setScope] = useState(true);
+  const active = !inPlugin && throat.mode > 0;
+  const view = active && scope && throat.amount > 0;
+  const technique = !inPlugin && (
+    <>
+      {active && <Chip on={scope} onClick={() => setScope(!scope)} title="Switch between a slow replay of the folds and the spectrum">Folds</Chip>}
+      <Menu label="Throat technique" value={String(throat.mode)} options={throatOptions} onChange={(v) => setThroat({ mode: Number(v) })} />
+    </>
+  );
   // the pronouncing dictionary for the lyrics: here rather than on the mode switch, since the app
   // opens on Sing without one
   useEffect(ensureDictionary, []);
@@ -280,10 +306,10 @@ export function SingRight() {
       <Screen className="s-lyrics" title="Lyrics" tools={inPlugin ? undefined : <LyricsLang />}>
         <Lyrics />
       </Screen>
-      <Screen watch className="s-spec" title="Spectrum" sub={ring ? "Ring on" : ""}>
-        <SpectrumView ring={ring} />
+      <Screen watch className="s-spec" title={view ? "Fold motion" : "Spectrum"} sub={view ? "32 ms replay" : ring ? "Ring on" : ""}>
+        {view ? <ThroatScope key={throat.mode} /> : <SpectrumView ring={ring} />}
       </Screen>
-      <Screen className="s-voice" title="Voice">
+      <Screen className="s-voice" title="Voice" tools={technique}>
         <SongControls />
       </Screen>
       <Screen className="s-keys" title="Keys" sub={next ? `Next: ${next}` : ""} tools={<MidiButton />}>
