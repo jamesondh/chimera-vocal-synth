@@ -142,12 +142,23 @@ fn turning_sleep_off_resumes_at_once() {
     render(&mut e, 1.5);
     let mut pre = vec![0.0f32; 37];
     e.render(&mut pre);
+    assert!(e.asleep());
     e.set_sleep(false);
+    assert!(!e.asleep(), "off means awake, at once");
     let clock = e.clock();
     // the voice's next control step (every 64 samples) moves its clock: at once, not after the sub-block
     let mut part = vec![0.0f32; 64];
     e.render(&mut part);
     assert!(e.clock() > clock, "the clock runs again mid sub-block");
+    // off stays off however long it's quiet
+    render(&mut e, 1.0);
+    assert!(!e.asleep());
+    // on again: it starts counting the quiet from there, not from where it last slept
+    e.set_sleep(true);
+    render(&mut e, 0.3);
+    assert!(!e.asleep(), "not before half a second of quiet");
+    render(&mut e, 0.5);
+    assert!(e.asleep());
 }
 
 #[test]
@@ -229,16 +240,18 @@ fn a_bend_set_while_asleep_is_in_the_next_note() {
     assert!((FS / pa as f64 - 165.0).abs() < 5.0 && pa.abs_diff(pb) <= 2, "periods {pa} vs {pb} samples");
 }
 
-/// Commands at fixed samples (breath, a posture, breath let go), rendered in chunks of `chunk`.
-fn session(sleep: bool, chunk: usize) -> (Vec<f32>, usize) {
+/// Commands at fixed samples (breath, a posture, breath let go; breath again 2.5 s after that, let
+/// go), rendered in chunks of `chunk`. Also returns whether the engine was asleep just before each
+/// breath and at the end.
+fn session(sleep: bool, chunk: usize) -> (Vec<f32>, Vec<bool>) {
     use chimera::phonetics::planner::vowel_table;
     let mut e = Engine::new(FS);
     e.set_sleep(sleep);
     let i = vowel_table()["male"]["i"].artic;
-    let n = (6.0 * FS) as usize;
+    let n = (10.0 * FS) as usize;
     let mut out = vec![0.0f32; n];
-    let at = [(72_001usize, 0), (96_037, 1), (120_000, 2), (168_011, 0), (192_005, 2)];
-    let mut asleep_from = usize::MAX;
+    let at = [(72_001usize, 0), (96_037, 1), (120_000, 2), (240_011, 0), (264_005, 2)];
+    let mut asleep = Vec::new();
     let mut pos = 0;
     while pos < n {
         let mut end = (pos + chunk).min(n);
@@ -248,30 +261,31 @@ fn session(sleep: bool, chunk: usize) -> (Vec<f32>, usize) {
         for &(t, what) in &at {
             if t == pos {
                 match what {
-                    0 => e.set_gate(1.0),
+                    0 => {
+                        asleep.push(e.asleep());
+                        e.set_gate(1.0)
+                    }
                     1 => e.set_artic(&i, None),
                     _ => e.set_gate(0.0),
                 }
             }
         }
         e.render(&mut out[pos..end]);
-        if e.asleep() && asleep_from == usize::MAX {
-            asleep_from = end;
-        }
-        if !e.asleep() {
-            asleep_from = usize::MAX;
-        }
         pos = end;
     }
-    (out, asleep_from)
+    asleep.push(e.asleep());
+    (out, asleep)
 }
 
 #[test]
 fn asleep_or_not_the_output_does_not_depend_on_the_block_size() {
-    let (a, slept) = session(true, 128);
-    assert!(slept < a.len(), "it fell asleep at the end");
+    // two sleeps, each woken by breath: before the first and after the first release (a release
+    // tail, 0.8 s of settling and 0.5 s of quiet fit in the 2.5 s pause), and a third at the end
+    let (a, asleep) = session(true, 128);
+    assert_eq!(asleep, [true, true, true], "asleep before each breath and at the end");
     for chunk in [1usize, 37, 100, 1000] {
-        let (b, _) = session(true, chunk);
+        let (b, asleep) = session(true, chunk);
+        assert_eq!(asleep, [true, true, true], "chunks of {chunk}");
         assert!(a == b, "chunks of {chunk} differ from chunks of 128");
     }
 }
