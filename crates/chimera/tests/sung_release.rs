@@ -387,12 +387,15 @@ fn a_rest_between_calls_bounds_the_hold() {
         ];
         plan_song(&notes, &opts(100.0, 0.3, next_sound))
     };
+    // the port seals over the [n]'s last 20 ms and the [b] can start before it is shut, as on
+    // main: the bar is the [n] with no hold at all (a next sound long past makes none)
     let told = amen(Some(next));
     let [at_next] = velum_at(&[&told, &blue], &[next])[..] else { unreachable!() };
-    assert!(at_next < 0.05, "the port is shut when the next piece starts: {at_next:.2}");
+    let [unheld] = velum_at(&[&amen(Some(f64::NEG_INFINITY)), &blue], &[next])[..] else { unreachable!() };
+    assert!(at_next <= unheld + 0.02, "the port is no more open at the next piece than with no hold: {at_next:.2} against {unheld:.2}");
     // (untold, the old plan: the test sees the fault)
     let [untold] = velum_at(&[&amen(None), &blue], &[next])[..] else { unreachable!() };
-    assert!(untold > 0.2, "without the next sound the hold runs on: {untold:.2}");
+    assert!(untold > unheld + 0.1, "without the next sound the hold runs on: {untold:.2} against {unheld:.2}");
 }
 
 #[test]
@@ -435,8 +438,10 @@ fn a_comma_too_short_for_the_let_go_keeps_its_breath_gap() {
     let breath = labelled(&p, "breath")[0].t1;
     assert!((breath - end).abs() < 1e-9, "the breath stops with \"la\": {breath} against {end}");
     let x = render(&p);
-    let (vowel, gap) = (level(&x, end - 0.08, end - 0.02), level(&x, end + 0.02, end + 0.04));
-    assert!(vowel - gap > 20.0, "a breath gap before \"ee\": {vowel:.0} dB, then {gap:.0} dB");
+    // (the dip comes 35 to 60 ms after the end, once the quick parting has opened the folds:
+    // -34 dB against -9 in the vowel with the CLI, -15 with the let-go's breath running on)
+    let (vowel, gap) = (level(&x, end - 0.08, end - 0.02), level(&x, end + 0.035, end + 0.06));
+    assert!(vowel - gap > 15.0, "a breath gap before \"ee\": {vowel:.0} dB, then {gap:.0} dB");
 }
 
 #[test]
