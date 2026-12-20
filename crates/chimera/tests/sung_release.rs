@@ -1,9 +1,9 @@
 //! Sung release: a sung phrase that ends on a vowel or sonorant is let go by the folds (they part
 //! slowly, from before the end, with the breath still on), a short final note with a shorter lead;
 //! speech, an open-ended note and a phrase ending in an obstruent end as they did before.
-use chimera::anatomy::human::BODY_MALE;
+use chimera::anatomy::human::{ArticKey, BODY_MALE};
 use chimera::control::score::{ControlKey, Gesture};
-use chimera::phonetics::planner::{EXHALE_LABEL, PlanOptions, plan_utterance};
+use chimera::phonetics::planner::{EXHALE_LABEL, PhraseInput, PlanOptions, plan_phrases, plan_utterance};
 use chimera::phonetics::sing::{SongOptions, SungNote, plan_song};
 use chimera::phonetics::{Intonation, Plan, Segment, Syllable};
 use chimera::voice::human_voice::{HumanVoice, SourcePatch};
@@ -344,4 +344,110 @@ fn a_final_tap_is_not_held() {
     let contact = labelled(&p, "ɾ").iter().map(|g| g.t1).fold(f64::MIN, f64::max);
     assert!(contact <= n.t1 + 1e-9, "the tap's contact ends with the tap: {contact} against {}", n.t1);
     let_go_with_bounded_lead(&p);
+}
+
+/// the velum's height (rendered, not planned) at each of `times`, the plans sung on one voice
+fn velum_at(plans: &[&Plan], times: &[f64]) -> Vec<f64> {
+    let mut v = HumanVoice::new(FS, BODY_MALE, 2);
+    v.set_source(&SourcePatch::f0(160.0));
+    for p in plans {
+        v.schedule(&p.gestures);
+    }
+    let mut block = [0.0f32; 48];
+    let mut t = 0.0;
+    times
+        .iter()
+        .map(|&at| {
+            while t < at {
+                v.render(&mut block);
+                t += 48.0 / FS;
+            }
+            v.artic.x.get(ArticKey::Velum)
+        })
+        .collect()
+}
+
+fn opts(bpm: f64, t0: f64, next_sound: Option<f64>) -> SongOptions {
+    SongOptions { body: "male".into(), bpm, t0, vibrato: 0.0, next_sound }
+}
+
+#[test]
+fn a_rest_between_calls_bounds_the_hold() {
+    // "a-men, blue" with an eighth rest at 100 bpm: callers split at a rest and plan each piece
+    // alone, so the first call never saw "blue" and held the [n] in full. Its velum was still
+    // 0.45 at the [b] (upstream review of #212). `SongOptions::next_sound` tells it.
+    let beat = 0.6;
+    let blue_at = 0.3 + 1.25 * beat + 0.125 * beat;
+    let blue = plan_song(&[SungNote { midi: 67.0, beats: 1.0, syl: Syllable { phrase_end: true, onset: vec![Segment::new("b"), Segment::new("l")], ..syl("l", "u", &[]) } }], &opts(100.0, blue_at, None));
+    let next = blue.segments[0].t0;
+    let amen = |next_sound| {
+        let notes = [
+            SungNote { midi: 64.0, beats: 1.0, syl: Syllable { onset: vec![], ..syl("l", "ɑ", &[]) } },
+            SungNote { midi: 67.0, beats: 0.25, syl: Syllable { phrase_end: true, ..syl("m", "ɛ", &["n"]) } },
+        ];
+        plan_song(&notes, &opts(100.0, 0.3, next_sound))
+    };
+    let told = amen(Some(next));
+    let [at_next] = velum_at(&[&told, &blue], &[next])[..] else { unreachable!() };
+    assert!(at_next < 0.05, "the port is shut when the next piece starts: {at_next:.2}");
+    // (untold, the old plan: the test sees the fault)
+    let [untold] = velum_at(&[&amen(None), &blue], &[next])[..] else { unreachable!() };
+    assert!(untold > 0.2, "without the next sound the hold runs on: {untold:.2}");
+}
+
+#[test]
+fn the_hold_counts_from_the_planned_end_not_the_score() {
+    // "asks spring men, ee" at 150 bpm: the clusters' minimum durations push the [n] past where
+    // the score ends the note, and a hold bounded from the score's end left the velum at 0.45
+    // as "ee" began (upstream review of #212). Measured on the rendered velum at the next onset.
+    let notes = [
+        SungNote { midi: 64.0, beats: 0.125, syl: Syllable { onset: vec![], ..syl("l", "æ", &["s", "k", "s"]) } },
+        SungNote { midi: 66.0, beats: 0.125, syl: Syllable { onset: vec![Segment::new("s"), Segment::new("p"), Segment::new("ɹ")], ..syl("l", "ɪ", &["ŋ"]) } },
+        SungNote { midi: 67.0, beats: 0.9, syl: Syllable { phrase_end: true, ..syl("m", "ɛ", &["n"]) } },
+        SungNote { midi: 67.0, beats: 1.0, syl: Syllable { phrase_end: true, onset: vec![], ..syl("l", "i", &[]) } },
+    ];
+    let p = plan_song(&notes, &opts(150.0, 0.3, None));
+    let ee = p.segments.iter().rposition(|s| s.ipa == "i").unwrap();
+    let (n_end, next) = (p.segments[ee - 1].t1, p.segments[ee].t0);
+    assert_eq!(p.segments[ee - 1].ipa, "n");
+    let hold = labelled(&p, "n").iter().chain(&labelled(&p, "velum")).filter(|g| g.t0 < n_end).map(|g| g.t1).fold(f64::MIN, f64::max);
+    assert!(hold <= next - 0.05 + 1e-9 || hold <= n_end + 1e-9, "the hold lets go 50 ms before \"ee\": {hold:.3} against {next:.3}");
+    let [at_next] = velum_at(&[&p], &[next])[..] else { unreachable!() };
+    assert!(at_next < 0.05, "the port is shut as \"ee\" starts: {at_next:.2}");
+}
+
+#[test]
+fn a_comma_too_short_for_the_let_go_keeps_its_breath_gap() {
+    // "la, ee" at 100 bpm: 70 ms from the end of "la" to "ee", too little for the let-go's
+    // opening to close again. `plan_song` weakened the opening to clear "ee" while the let-go's
+    // breath ran on for 15 ms, and the gap filled in: -10 -11 -11 dB where the old ending dipped
+    // to -41 (upstream review of #212). The phrase now ends as it did before the let-go.
+    let notes = [
+        SungNote { midi: 64.0, beats: 0.388888889, syl: Syllable { phrase_end: true, ..syl("l", "a", &[]) } },
+        SungNote { midi: 67.0, beats: 1.0, syl: Syllable { phrase_end: true, onset: vec![], ..syl("l", "i", &[]) } },
+    ];
+    let p = plan_song(&notes, &opts(100.0, 0.3, None));
+    let la = p.segments.iter().position(|s| s.ipa == "a").unwrap();
+    let (end, next) = (p.segments[la].t1, p.segments[la + 1].t0);
+    assert!(next - end < 0.12, "the comma is short: {:.3} s", next - end);
+    let exhale = labelled(&p, EXHALE_LABEL)[0];
+    assert_eq!(exhale.ramp_in, 0.03, "the old, quick parting");
+    let breath = labelled(&p, "breath")[0].t1;
+    assert!((breath - end).abs() < 1e-9, "the breath stops with \"la\": {breath} against {end}");
+    let x = render(&p);
+    let (vowel, gap) = (level(&x, end - 0.08, end - 0.02), level(&x, end + 0.02, end + 0.04));
+    assert!(vowel - gap > 20.0, "a breath gap before \"ee\": {vowel:.0} dB, then {gap:.0} dB");
+}
+
+#[test]
+fn plan_phrases_bounds_a_sung_hold_by_the_next_phrase() {
+    // a direct `plan_phrases` call with `sung` and no pause: each phrase now knows where the next
+    // one's first sound is, as in `plan_song`, so a final [n] is not held into it
+    let phrase = |segs: &[&str]| PhraseInput { segments: segs.iter().map(|s| Segment::new(s)).collect(), pause: Some(0.0), ..Default::default() };
+    let p = plan_phrases(&[phrase(&["m", "ɛ", "n"]), phrase(&["i"])], &PlanOptions { body: "male".into(), f0: Some(160.0), sung: Some(true), ..Default::default() });
+    let n = p.segments.iter().position(|s| s.ipa == "n").unwrap();
+    let (n_end, next) = (p.segments[n].t1, p.segments[n + 1].t0);
+    let hold = labelled(&p, "n").iter().chain(&labelled(&p, "velum")).filter(|g| g.t0 < n_end).map(|g| g.t1).fold(f64::MIN, f64::max);
+    assert!(hold <= next - 0.05 + 1e-9, "the hold lets go 50 ms before the next phrase: {hold:.3} against {next:.3}");
+    assert!(labelled(&p, EXHALE_LABEL)[0].ramp_in == 0.03, "no room for the let-go either");
 }

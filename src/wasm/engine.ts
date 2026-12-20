@@ -195,6 +195,10 @@ export interface PlanOptions {
   /** a sung phrase (planSong sets it): consonants given a pitch hold it, and pitch ramps shrink
    *  to fit short notes */
   sung?: boolean;
+  /** a sung phrase another follows: plan time of that phrase's first sound (planSong and
+   *  planPhrases set it). A final sonorant consonant's hold and the folds' let-go stop short of
+   *  it; a direct planUtterance call that leaves it unset gets both in full. */
+  nextSound?: number;
   /** contextual aspiration and weak-vowel timing for English speech or plain IPA Speak input */
   englishSpeech?: boolean;
 }
@@ -212,7 +216,9 @@ export function planPhrases(phrases: { segments: Segment[]; intonation?: "statem
   return call("planPhrases", { phrases: phrases.map((p) => ({ segments: p.segments, intonation: p.intonation, pause: p.pause })), options });
 }
 
-export function planSong(notes: SungNote[], options: { body: BodyMix; bpm: number; t0: number; vibrato: number }): Plan {
+/** `nextSound`: plan time of the first sound after these notes, for a caller that splits a song
+ *  at its rests and plans each piece alone (plan the pieces last first) */
+export function planSong(notes: SungNote[], options: { body: BodyMix; bpm: number; t0: number; vibrato: number; nextSound?: number }): Plan {
   return call("planSong", { notes, options });
 }
 

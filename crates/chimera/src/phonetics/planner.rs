@@ -39,6 +39,14 @@ const LET_GO_STRENGTH: f64 = 2.0;
 /// of the note before it, and a 105 ms one ends within 2 dB of the full lead's ending.
 const LET_GO_LEAD: f64 = LET_GO_OPENING - LET_GO_OPEN_AT;
 const LET_GO_SHARE: f64 = 2.0 / 3.0;
+/// The let-go needs this much time between the phrase's end and the next phrase's first sound:
+/// open by `LET_GO_OPEN_AT`, then closed again over the opening's 60 ms ramp out. With less,
+/// `plan_song` weakens or drops the opening to clear the next sound, and the breath the let-go
+/// keeps on for `LET_GO_BREATH` filled the breath gap ("la, ee" lost its 25 dB dip): the
+/// phrase ends as it did before the let-go.
+const LET_GO_ROOM_AFTER: f64 = LET_GO_OPEN_AT + 0.06;
+/// A final sonorant consonant's hold lets go this long before the next phrase's first sound.
+const HOLD_CLEAR: f64 = 0.05;
 
 /// when a sung phrase's breath reaches full drive, after the plan start (its first segment starts at 0.06)
 const BREATH_SUNG_AT: f64 = 0.06;
@@ -263,10 +271,13 @@ pub struct PlanOptions {
     /// Unset: found from the segments, where two notes on one pitch can't be told apart.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_note: Option<f64>,
-    /// How long past a sung phrase's end its final sonorant consonant may keep its shape
-    /// (`plan_song`: what the next phrase leaves it). Unset: until the folds are apart.
+    /// Plan time of the next phrase's first sound, for a sung phrase that another follows
+    /// (`plan_song`; `plan_phrases` sets it from the pause). Measured from this phrase's planned
+    /// end, which minimum segment durations can push past the score's: the final sonorant
+    /// consonant's hold lets go `HOLD_CLEAR` before it, and the folds let go only with
+    /// `LET_GO_ROOM_AFTER` to spare. Unset: nothing follows, the hold and the let-go are in full.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub final_hold: Option<f64>,
+    pub next_sound: Option<f64>,
     /// English speech or plain IPA Speak input: contextual aspiration and weak-vowel timing.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub english_speech: bool,
@@ -558,13 +569,14 @@ pub fn plan_timed<'a>(input: impl Iterator<Item = TimedSegment<'a>>, o: &PlanOpt
         // (and a nasal its open port) until the folds have let go of the note. Released at the
         // consonant's end, with the voice still sounding, the mouth opened into a short vowel
         // ("a-men-uh", "bell-uh"). A final vowel's shape already lasts through the release.
-        // Before another phrase the hold is no longer than that phrase leaves it
-        // (`PlanOptions::final_hold`): held for its full time it ran into the next sound, whose
+        // Before another phrase the hold lets go `HOLD_CLEAR` before that phrase's first sound
+        // (`PlanOptions::next_sound`), counted from this consonant's planned end, not the score's
+        // (minimum durations can push it later): held for its full time it ran into the next sound, whose
         // start was nasal after an [n] and had the tongue still at the consonant's place. A tap is
         // one quick contact and a trill is driven strike by strike: neither is held (a held tap
         // was a stop, with a click when it let go late).
         let held_to_the_end = i + 1 == segs.len() && o.sung == Some(true) && o.open_end != Some(true) && matches!(def.manner, Manner::Nasal | Manner::Approximant | Manner::Lateral);
-        let final_hold = if held_to_the_end { js_min(LET_GO_OPEN_AT, js_max(0.0, o.final_hold.unwrap_or(LET_GO_OPEN_AT))) } else { 0.0 };
+        let final_hold = if held_to_the_end { js_min(LET_GO_OPEN_AT, js_max(0.0, o.next_sound.map_or(LET_GO_OPEN_AT, |at| at - HOLD_CLEAR - t1))) } else { 0.0 };
         let mut add_oral = |tg: &ArticPatch, a: f64, b: f64, speed: f64, label: &str| oral_gestures_into(def, tg, a, b, speed, label, gestures);
         match def.manner {
             // a stop that closes behind another stop's closure, its articulator already placed by
@@ -732,8 +744,9 @@ pub fn plan_timed<'a>(input: impl Iterator<Item = TimedSegment<'a>>, o: &PlanOpt
     let room = o.last_note.map_or(scanned, |n| js_min(scanned, js_max(0.0, n)));
     // a sung phrase that ends on a vowel or sonorant is let go by the folds, with the breath still
     // on; the opening leads the end by no more than a share of the last note, so a short one
-    // keeps its tone until then
-    let let_go = sung && sonorant && !open_end;
+    // keeps its tone until then. Not when the next phrase comes too soon for the opening to
+    // close again (`LET_GO_ROOM_AFTER`): from this plan's end, not the score's
+    let let_go = sung && sonorant && !open_end && o.next_sound.is_none_or(|at| at - end >= LET_GO_ROOM_AFTER);
     let lead = js_min(LET_GO_LEAD, LET_GO_SHARE * room);
     let breath_end = if let_go { end + LET_GO_BREATH } else { end };
     gestures.push(Gesture::new(o.t0 + breath_at, breath_end, 0.04, if open_end { 0.07 } else { 0.05 }, 1.0, one(ControlKey::BREATH, 1.0)).label("breath"));
@@ -1025,8 +1038,16 @@ pub struct PhraseInput {
 pub fn plan_phrases(phrases: &[PhraseInput], o: &PlanOptions) -> Plan {
     let mut all = Plan { gestures: Vec::new(), segments: Vec::new(), end: o.t0 };
     let mut t = o.t0;
-    for p in phrases {
-        let plan = plan_utterance(&p.segments, &PlanOptions { t0: t, intonation: Some(p.intonation.unwrap_or(Intonation::Statement)), ..o.clone() });
+    for (k, p) in phrases.iter().enumerate() {
+        let po = PlanOptions { t0: t, intonation: Some(p.intonation.unwrap_or(Intonation::Statement)), ..o.clone() };
+        let mut plan = plan_utterance(&p.segments, &po);
+        // a sung phrase with another after it ends knowing where that one starts (its first
+        // segment, 60 ms after its t0), as `plan_song` tells it: unbounded, the final consonant's
+        // hold and the let-go ran into the next phrase at a short pause. The next sound is known
+        // only from this plan's end, which the bound doesn't move, so plan again with it.
+        if po.sung == Some(true) && k + 1 < phrases.len() {
+            plan = plan_utterance(&p.segments, &PlanOptions { next_sound: Some(plan.end + p.pause.unwrap_or(0.25) + 0.06), ..po });
+        }
         all.gestures.extend_from_slice(&plan.gestures);
         all.segments.extend(plan.segments);
         t = plan.end + p.pause.unwrap_or(0.25);
