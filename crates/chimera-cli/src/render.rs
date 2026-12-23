@@ -659,31 +659,35 @@ pub fn notes(ctx: &Ctx, a: &[String]) -> Result<(), String> {
         tension: Some(0.55),
         ..Default::default()
     });
-    let (mut t, mut k, mut end) = (t0, 0usize, 0.0f64);
-    let mut phrase: Vec<SungNote> = Vec::new();
-    let mut start = t;
-    let flush = |phrase: &mut Vec<SungNote>, start: f64, v: &mut HumanVoice, end: &mut f64| {
-        if phrase.is_empty() {
-            return;
-        }
-        let plan = plan_song(phrase, &SongOptions { body: body_name.into(), bpm, t0: start, vibrato, ..Default::default() });
-        v.schedule(&plan.gestures);
-        *end = js_max(*end, plan.end);
-        phrase.clear();
-    };
+    // the notes between rests, each planned alone
+    let (mut t, mut k) = (t0, 0usize);
+    let mut pieces: Vec<(Vec<SungNote>, f64)> = Vec::new();
+    let mut rest = true;
     for n in &raw {
         if n[0] > 0.0 {
-            if phrase.is_empty() {
-                start = t;
+            if rest {
+                pieces.push((Vec::new(), t));
             }
-            phrase.push(SungNote { midi: n[0], beats: n[1], syl: syl[k].clone() });
+            pieces.last_mut().unwrap().0.push(SungNote { midi: n[0], beats: n[1], syl: syl[k].clone() });
             k += 1;
-        } else {
-            flush(&mut phrase, start, &mut v, &mut end);
         }
+        rest = n[0] <= 0.0;
         t += n[1] * beat;
     }
-    flush(&mut phrase, start, &mut v, &mut end);
+    // last first, so each piece knows where the next one's first sound is (a final consonant's
+    // hold and the folds' let-go stop short of it)
+    let mut plans = Vec::with_capacity(pieces.len());
+    let mut next_sound = None;
+    for (phrase, start) in pieces.iter().rev() {
+        let plan = plan_song(phrase, &SongOptions { body: body_name.into(), bpm, t0: *start, vibrato, next_sound });
+        next_sound = plan.segments.first().map(|s| s.t0);
+        plans.push(plan);
+    }
+    let mut end = 0.0f64;
+    for plan in plans.iter().rev() {
+        v.schedule(&plan.gestures);
+        end = js_max(end, plan.end);
+    }
     let n = js_round(FS * (end + 0.4)) as usize;
     let mut out = vec![0f32; n];
     let (frames, rec) = if artic_out.is_some() || tele_out.is_some() {
