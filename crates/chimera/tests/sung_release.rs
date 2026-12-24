@@ -372,6 +372,18 @@ fn opts(bpm: f64, t0: f64, next_sound: Option<f64>) -> SongOptions {
 }
 
 #[test]
+fn a_separately_planned_phrase_clips_the_exhale_at_the_next_sound() {
+    let first = SungNote { midi: 60.0, beats: 0.25, syl: Syllable { phrase_end: true, ..syl("l", "a", &[]) } };
+    let next = 0.54;
+    let plan = plan_song(&[first], &opts(100.0, 0.3, Some(next)));
+    let exhales = labelled(&plan, EXHALE_LABEL);
+    assert_eq!(exhales.len(), 1);
+    for exhale in exhales {
+        assert!(exhale.end() <= next + 1e-9, "exhale ends at {}, next sound at {next}", exhale.end());
+    }
+}
+
+#[test]
 fn a_rest_between_calls_bounds_the_hold() {
     // "a-men, blue" with an eighth rest at 100 bpm: callers split at a rest and plan each piece
     // alone, so the first call never saw "blue" and held the [n] in full. Its velum was still
