@@ -8,7 +8,7 @@ import { gunzipSync } from "node:zlib";
 import { initEngine } from "./harness.ts";
 
 await initEngine();
-const { EnglishG2P, planPhrases, textToPhrases, tokenizeIpa } = await import("../src/wasm/engine.ts");
+const { EnglishG2P, planPhrases, speakPhrases, tokenizeIpa } = await import("../src/wasm/engine.ts");
 const { wordSpans } = await import("../src/ui/words.ts");
 const { advanceTrail } = await import("../src/ui/mouthWords.ts");
 const g2p = new EnglishG2P();
@@ -30,7 +30,7 @@ describe("word spans", () => {
   });
 
   test("Arabic speech displays whole words and keeps their phonemes contiguous", () => {
-    const phrases = textToPhrases("كَتَبَ كِتَابًا");
+    const phrases = speakPhrases("كَتَبَ كِتَابًا");
     const plan = planPhrases(phrases, { body: male, t0: 0 });
     const words = wordSpans(phrases, plan);
 

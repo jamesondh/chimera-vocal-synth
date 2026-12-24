@@ -1426,7 +1426,7 @@ pub fn text_to_phrases_with_lang(
         let latin_phrases = match lang {
             Lang::Tr => super::turkish::to_phrases(latin),
             Lang::Fi => super::finnish::to_phrases(latin),
-            Lang::En | Lang::Ar => g2p.to_phrases(latin),
+            Lang::En | Lang::Ar | Lang::Es => g2p.to_phrases(latin),
         };
         for phrase in latin_phrases {
             segments.extend(phrase.segments);

@@ -94,9 +94,11 @@ function Lyrics() {
 function LyricsLang() {
   const lang = useSing((s) => s.lang);
   const setLang = useSing((s) => s.setLang);
+  const dialect = useSing((s) => s.dialect);
+  const setDialect = useSing((s) => s.setDialect);
   const arabicDialect = useSing((s) => s.arabicDialect);
   const setArabicDialect = useSing((s) => s.setArabicDialect);
-  return <LangPick value={lang} onChange={setLang} arabicDialect={arabicDialect} onArabicDialect={setArabicDialect} />;
+  return <LangPick value={lang} onChange={setLang} dialect={dialect} onDialectChange={setDialect} arabicDialect={arabicDialect} onArabicDialect={setArabicDialect} />;
 }
 
 function SongControls() {

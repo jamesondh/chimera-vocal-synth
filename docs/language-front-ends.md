@@ -10,6 +10,7 @@ lyrics ──► router ──► FRONT END ──► syllables ──► BACK E
                         Mandarin: pinyin lexicon  consonant lengths)
                         Pinyin: typed with tones
                         Russian: spelling rules
+                        Spanish: spelling rules
                         explicit syllables
 ```
 
@@ -33,6 +34,7 @@ Korean and Mandarin need (`ɕ ʑ tɕ dʑ tʂ dʐ ɥ`, step 3), aspiration as the
 | Han | Mandarin | `public/data/mandarin.txt.gz` (208 KB, fetched when lyrics have Han characters) | `phonetics/mandarin.rs` |
 | Latin with tones | Mandarin as pinyin | nothing (checked against Mandarin's 411 syllables) | `phonetics/mandarin.rs` (`Pinyin`) |
 | Latin, when chosen | Turkish | nothing: spelling rules, stress by rule ([turkish.md](turkish.md)) | `phonetics/turkish.rs` |
+| Latin, when chosen | Spanish | nothing: spelling rules, written stress and dialect presets | `phonetics/spanish.rs` |
 | Latin, when chosen | Finnish | nothing: phonemic spelling rules, initial stress ([finnish.md](finnish.md)) | `phonetics/finnish.rs` |
 | Arabic | Arabic | tashkīl where needed; otherwise rule-based short-vowel guesses | `phonetics/arabic.rs` |
 
@@ -42,11 +44,33 @@ shares: melisma marks (`-` or `~` alone after a word, punctuation allowed after 
 phrase punctuation (ASCII and full-width `，。！？`) and word ends.
 
 Script can't tell Latin-script languages apart, so the player chooses which front end reads Latin
-script: English unless Turkish or Finnish is chosen (`Lang` in `syllables.rs`; EN/TR/FI in Speak
-and Sing). Toned pinyin and the other scripts are routed as before whichever is chosen.
+script: English unless Turkish, Spanish or Finnish is chosen (`Lang` in `syllables.rs`; EN/TR/ES/FI
+in Speak and Sing; AR selects English for Latin runs and Arabic for Arabic script). Toned pinyin and
+the other scripts are routed as before whichever is chosen.
+
+Speak has its own router (`speak.rs`), since it reads free prose rather than lyrics: a line is split
+into script runs and each run goes to its reader. Han characters are Mandarin; other Latin words and
+numbers go to the chosen language's reader (Spanish with its dialect), with its timing (English
+words keep English speech's durations and stop aspiration beside Mandarin), and so does the
+punctuation they touch, past spaces (`1.923,5`, `− 3,05`, `womens’`). Toned pinyin counts only in a
+line of pinyin: a sentence whose every Latin word parses as toned pinyin, with two tones written
+(marks in either case, or numbers with 0 or 5 for the neutral tone: `nǐ hǎo`, `NǏ HǍO`,
+`ni3 ma0`, `Xī’ān`) or Han or kana beside it (`hǎo か`). One other word keeps them all with the
+chosen language, and so does one tone on its own, so `Māori`, `élan`, `He3` and `Dé` stay English.
+Text with no Mandarin is read by the chosen language's reader as before. A new script joins as
+another kind of run.
+
+Known limits of the router:
+- Two toned-looking words make a line of pinyin even when they aren't: `He3/He4` reads as Mandarin
+  (without Han, main reads "he three he four").
+- Han anywhere in a text changes how its separate Latin phrases are read: the text is split into
+  Mandarin's phrases, so `Kettu. 你好` loses Finnish's final-vowel cap, and `Hello\nWorld. 你好`
+  breathes at the newline where the text alone is one phrase.
+- Sing's lyric syntax comes along with the Mandarin front end: `你好 ~ 好` adds a vowel in Speak.
 
 In the browser's Speak, Rust routes each Arabic word through the Arabic reader and each Latin run
-through the selected English, Turkish or Finnish reader; its Arabic-letter predicate is shared with
+through the selected English, Turkish, Spanish or Finnish reader (English when AR is selected); its
+Arabic-letter predicate is shared with
 Sing. Speak in the audio plug-in still reads English or IPA only. Arabic digits are normalized
 before number expansion and spoken by the selected Latin reader (English when AR is selected);
 Sing does not expand digits into number words. Arabic words are read separately, so connected
@@ -60,8 +84,19 @@ declined can't claim a piece of it: `café` stays English's "caf" rather than "c
 "é". Characters no front end claims are skipped, as on main: `Zürich` sings "Z rich". Nothing after
 them is lost.
 
-`chimera syllables "<lyrics>" [en|tr|fi]` prints what the front ends read, one JSON syllable per
-sung note: the quickest way to check a front end.
+`chimera syllables "<lyrics>" [en|tr|es|fi] [--dialect neutro|rioplatense|castellano]` prints what
+the front ends read, one JSON syllable per sung note: the quickest way to check a front end.
+`chimera render spanish <out> ["Texto español."] [body] [--dialect ...]` renders Spanish text
+without patching the source. A melody JSON can select the same route with `"lang": "es"` and
+`"dialect": "neutro|rioplatense|castellano"`.
+
+## Spanish
+
+Spanish uses spelling rules, written accents for stress and Spanish syllabification; it needs no
+dictionary. Speak and Sing share the selected language. When Spanish is selected, the three presets
+are Neutro (seseo, yeísmo, coda /s/ retained), Rioplatense (seseo, sheísmo, aspirated coda /s/) and
+Castellano (distinción, yeísmo, coda /s/ retained). The front end marks Spanish stops
+`aspirated: false` and applies word allophones before syllabification so singing receives them too.
 
 ## Korean
 
@@ -92,7 +127,7 @@ it, untried) and the stiff voice of tense stops. A Korean speaker's ear is still
 Hiragana, katakana (and half-width katakana) are read as they are written, with no dictionary:
 **kanji are not claimed.** A Han character goes to the Mandarin front end (a Chinese reading, or
 nothing when its lexicon isn't loaded) and the kana around it are sung, so type Japanese lyrics in
-kana, as most singing editors expect. Kana need no choice in the EN/TR/FI setting (`Lang` only says
+kana, as most singing editors expect. Kana need no choice in the EN/TR/ES/FI setting (`Lang` only says
 what Latin script is); which language a Han text is waits for more language choices ("Not yet").
 
 **One mora is one note**, the convention of Japanese singing, so a note is the unit the song counts
@@ -290,8 +325,9 @@ known to be wrong, with where it was measured:
   following the tone before it, and neighbouring tones leaning on each other, none of which a
   table of citation shapes has.
 - **Aspirated affricates** (q ch c) have a silent gap between the frication and the vowel.
-- **Rhythm is the notes'.** Nothing speaks Mandarin: Speak doesn't read it, and its timing and
-  intonation come with #48.
+- **Rhythm is the notes'.** In Sing; Speak reads Mandarin with its own vowel durations and the
+  tones drawn as pitch (`mandarin::SpokenPhrase`), without declination or tones leaning on their
+  neighbours yet.
 - **Live notes** (a key pressed, the plugin) don't sing the closing rhyme.
 
 ## The one format
@@ -434,11 +470,12 @@ three of four comparisons.
 ## Not yet
 
 - **More language choices.** Routing by script can't tell German from English, or Cantonese and
-  Japanese from Mandarin, so Latin text is English unless it is toned pinyin, Turkish or Finnish is
-  chosen, and Han characters are Mandarin (which leaves a Japanese kanji nowhere to go but Mandarin's
-  reading). Each new Latin-script language joins `Lang`, the one language setting (#40).
+  Japanese from Mandarin, so Latin text is English unless it is toned pinyin, Turkish, Spanish or
+  Finnish is chosen, and Han characters are Mandarin (which leaves a Japanese kanji nowhere to go
+  but Mandarin's reading). Each new Latin-script language joins `Lang`, the one language setting (#40).
 - **Bends on live notes:** a key pressed in Sing or a note from the plugin (`plan_note_on`) sings
   the note's pitch.
-- **Tones in speech:** Speak doesn't read Mandarin yet; the tones' contours and speech tuning come
-  next, from #48, onto this front end.
+- **Tones in speech:** Speak draws each tone's citation contour (`mandarin::tone_pitch`), the
+  neutral tone after the tone before it and the third tone's dip only at a phrase's end; declination
+  and neighbouring tones leaning on each other (#48) aren't drawn yet.
 - **IPA tone letters** (`˥˩`, #52) don't write bends yet.

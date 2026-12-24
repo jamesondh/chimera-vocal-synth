@@ -6,7 +6,7 @@ import { describe, expect, test } from "bun:test";
 import { initEngine } from "./harness.ts";
 
 await initEngine();
-const { lyricsToSyllables, textToPhrases } = await import("../src/wasm/engine.ts");
+const { lyricsToSyllables, speakPhrases } = await import("../src/wasm/engine.ts");
 const { SAWT_SAFIR_AL_BULBUL_ID, SAWT_SAFIR_AL_BULBUL_LYRICS, TUNES } = await import("../src/song/tunes.ts");
 const { fitLine, fitSong, lines, phraseSize, la } = await import("../src/song/fit.ts");
 type SungNote = import("../src/wasm/types.ts").SungNote;
@@ -35,11 +35,11 @@ describe("tunes", () => {
     expect(secondsPerLine).toBeLessThan(3);
 
     const linesOfPoem = poem.lyrics!.split("\n");
-    const heartPhones = textToPhrases(linesOfPoem[1]).flatMap((phrase) => phrase.segments.map((segment) => segment.ipa));
+    const heartPhones = speakPhrases(linesOfPoem[1], "ar").flatMap((phrase) => phrase.segments.map((segment) => segment.ipa));
     expect(heartPhones.slice(-2)).toEqual(["l", "a"]);
 
     const noseLine = linesOfPoem.find((line) => line.startsWith("شَمِمْتُهَا"))!;
-    const nosePhones = textToPhrases(noseLine).flatMap((phrase) => phrase.segments.map((segment) => segment.ipa));
+    const nosePhones = speakPhrases(noseLine, "ar").flatMap((phrase) => phrase.segments.map((segment) => segment.ipa));
     expect(nosePhones.slice(-7)).toEqual(["b", "i", "ʔ", "a", "n", "f", "i"]);
   });
 
