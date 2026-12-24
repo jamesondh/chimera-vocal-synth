@@ -308,7 +308,12 @@ fn a_held_final_consonant_is_out_of_the_next_phrases_way() {
             assert!(last - end >= before - 0.01 && last - end - before.max(0.0) < 0.03, "[{coda}]: the hold has no step: {} after {before}", last - end);
             before = last - end;
         }
-        assert!(before > 0.03, "[{coda}] is held in full when the next phrase leaves it room: {before}");
+        // An internal comma leaves at most 120 ms, all needed for the lateral to settle.
+        if coda == "l" {
+            assert!(before <= 1e-9);
+        } else {
+            assert!(before > 0.03, "[{coda}] is held when the next phrase leaves it room: {before}");
+        }
         // the next phrase's own consonant starts before its beat and counts as its first sound
         let (end, next, last) = held(&song(coda, 0.5, vec![Segment { dur: Some(0.06), ..Segment::new("m") }]), coda);
         assert!(next > end && next - end < 0.05, "[{coda}]: the next consonant starts {} s after it", next - end);
@@ -374,13 +379,17 @@ fn opts(bpm: f64, t0: f64, next_sound: Option<f64>) -> SongOptions {
 #[test]
 fn a_separately_planned_phrase_clips_the_exhale_at_the_next_sound() {
     let first = SungNote { midi: 60.0, beats: 0.25, syl: Syllable { phrase_end: true, ..syl("l", "a", &[]) } };
-    let next = 0.54;
-    let plan = plan_song(&[first], &opts(100.0, 0.3, Some(next)));
-    let exhales = labelled(&plan, EXHALE_LABEL);
-    assert_eq!(exhales.len(), 1);
-    for exhale in exhales {
-        assert!(exhale.end() <= next + 1e-9, "exhale ends at {}, next sound at {next}", exhale.end());
+    let mut previous = 0.03;
+    for ms in 5..=240 {
+        let next = 0.45 + ms as f64 / 1000.0;
+        let plan = plan_song(std::slice::from_ref(&first), &opts(100.0, 0.3, Some(next)));
+        let (g, _) = ending(&plan);
+        assert!(g.end() <= next + 1e-9, "exhale ends at {}, next sound at {next}", g.end());
+        assert!((previous..=previous + 0.003).contains(&g.ramp_in), "opening jumps at {ms} ms");
+        previous = g.ramp_in;
     }
+    let alone = plan_song(&[first], &opts(100.0, 0.3, None));
+    assert_eq!(previous, ending(&alone).0.ramp_in);
 }
 
 #[test]
@@ -466,5 +475,6 @@ fn plan_phrases_bounds_a_sung_hold_by_the_next_phrase() {
     let (n_end, next) = (p.segments[n].t1, p.segments[n + 1].t0);
     let hold = labelled(&p, "n").iter().chain(&labelled(&p, "velum")).filter(|g| g.t0 < n_end).map(|g| g.t1).fold(f64::MIN, f64::max);
     assert!(hold <= next - 0.05 + 1e-9, "the hold lets go 50 ms before the next phrase: {hold:.3} against {next:.3}");
+    assert!(labelled(&p, EXHALE_LABEL)[0].end() <= next + 1e-9);
     assert!(labelled(&p, EXHALE_LABEL)[0].ramp_in == 0.03, "no room for the let-go either");
 }

@@ -619,3 +619,37 @@ fn syllables_flag_scan_skips_the_lyrics_argument() {
     let en_trailing: serde_json::Value = serde_json::from_str(&chimera(&["syllables", "caza", "en", "--dialect"])).unwrap();
     assert_eq!(en_trailing, en_plain);
 }
+
+#[test]
+fn sung_releases_clear_the_next_vowel() {
+    let (input, stem, track) = (tmp("release.json"), tmp("release-notes"), tmp("release-artic.json"));
+    let render = |lyrics: &str, notes: serde_json::Value| {
+        let song = serde_json::json!({"bpm":100, "lyrics":lyrics, "notes":notes, "t0":0.3});
+        std::fs::write(&input, song.to_string()).unwrap();
+        chimera(&["render", "notes", &input, &stem, "male", "--artic", &track]);
+        std::fs::read(format!("{stem}.wav")).unwrap()
+    };
+    render("bell, ee", serde_json::json!([[60,1],[67,1]]));
+    let j: serde_json::Value = serde_json::from_slice(&std::fs::read(&track).unwrap()).unwrap();
+    let at_onset = |key: &str| {
+        let k = j["keys"].as_array().unwrap().iter().position(|v| v == key).unwrap();
+        j["frames"][90][k].as_f64().unwrap()
+    };
+    assert!(at_onset("lateral") < 0.03 && (at_onset("ttY") - 7.10).abs() < 0.05);
+
+    // 10 ms RMS in the 48 kHz mono PCM output. A rest splits the two plan_song calls.
+    let level = |wav: &[u8], ms: usize| {
+        let start = 44 + ms * 96;
+        let power = wav[start..start + 960].chunks_exact(2)
+            .map(|b| (i16::from_le_bytes([b[0], b[1]]) as f64 / 32768.0).powi(2)).sum::<f64>();
+        10.0 * (power / 480.0).log10()
+    };
+    let pair = |rest: f64| render("la, ee", serde_json::json!([[60,0.25],[0,rest],[67,1]]));
+    let onset = level(&pair(0.15), 540);
+    // Alone, "ee" starts at -17.5 dBFS. The previous exhale suppressed it to -40.
+    assert!((onset + 17.5).abs() < 3.0, "ee starts at {onset} dBFS");
+    for rest in [0.125, 0.115 / 0.6, 0.175 / 0.6] {
+        let jump = level(&pair(rest - 0.0002), 400) - level(&pair(rest + 0.0002), 400);
+        assert!(jump.abs() < 1.0, "{rest} beat rest changes la by {jump} dB");
+    }
+}

@@ -18,7 +18,7 @@
 
 use super::inventory::phoneme;
 use crate::anatomy::human::{ArticKey, BodyMix};
-use super::planner::{EXHALE_LABEL, PlanOptions, TimedSegment, held_vowel, offglide, onglide, plan_timed, plan_utterance, vowel_artic};
+use super::planner::{EXHALE_LABEL, PlanOptions, TimedSegment, fit_exhale, held_vowel, offglide, onglide, plan_timed, plan_utterance, vowel_artic};
 use super::{Bend, Edge, Intonation, Plan, PlannedSegment, Segment, Syllable};
 use crate::control::score::{ControlKey, Gesture, Label, Targets};
 use crate::math::{js_max, js_min};
@@ -353,25 +353,10 @@ pub fn plan_song(notes: &[SungNote], o: &SongOptions) -> Plan {
         if !segs.is_empty() {
             // the planner lays segments out from t0 + 0.06: start so the first vowel lands on its beat
             let mut plan = plan_utterance(&segs, &PlanOptions { body: o.body, t0: starts[i] - first_onset - 0.06, f0: Some(hz_of(i)), intonation: Some(Intonation::Flat), sung: Some(true), last_note: Some(last_end - starts[j]), next_sound: next_onset.or(o.next_sound), ..Default::default() });
-            if let Some(at) = next_onset.or(o.next_sound) {
-                // Let the folds part only when they can open and close before the next sound.
-                // The next phrase's first consonant or medial glide can start before its beat.
-                plan.gestures.retain_mut(|g| {
-                    if g.label_str() != EXHALE_LABEL || g.end() <= at {
-                        return true;
-                    }
-                    if g.t0 >= at {
-                        return false;
-                    }
-                    // With less than a full closing ramp, part the folds less as well.
-                    // A full-strength opening that shuts in a fraction of a millisecond
-                    // would still cut a hole in the preceding vowel.
-                    let close = js_min(g.ramp_out, at - g.t0);
-                    g.strength *= close / g.ramp_out;
-                    g.t1 = at - close;
-                    g.ramp_out = close;
-                    true
-                });
+            if let Some(at) = next_onset {
+                // Within a song, also bound obstruent releases as before. Across
+                // separate calls only sung sonorants change (in plan_timed).
+                plan.gestures.retain_mut(|g| g.label_str() != EXHALE_LABEL || fit_exhale(g, at));
             }
             gestures.extend(plan.gestures);
             segments.extend(plan.segments);

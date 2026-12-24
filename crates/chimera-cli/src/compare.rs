@@ -1309,6 +1309,25 @@ mod tests {
         }
     }
 
+    #[test]
+    fn separate_csd_phrases_leave_the_next_vowel_clear() {
+        let mut la = held_note(60.0, 0.3, 0.45);
+        la.syl.onset.push(Segment::new("l"));
+        la.syl.nucleus = Segment::new("a");
+        let mut ee = held_note(67.0, 0.54, 1.14);
+        ee.syl.nucleus = Segment::new("i");
+        ee.prev_end = la.end;
+        let onset = |notes: &[Note]| {
+            let sound = render_notes(notes, "male", 1.4).unwrap();
+            let start = (0.54 * FS) as usize;
+            let window = &sound.out[start..start + (0.01 * FS) as usize];
+            10.0 * (window.iter().map(|x| (*x as f64).powi(2)).sum::<f64>() / window.len() as f64).log10()
+        };
+        let alone = onset(std::slice::from_ref(&ee));
+        let after = onset(&[la, ee]);
+        assert!((after - alone).abs() < 3.0, "ee starts at {after} dBFS vs {alone} alone");
+    }
+
     /// 2 s of harmonics `amps` on `midi`, pitch modulated by `vib(t)` cents
     fn tone(midi: f64, amps: &[f64], vib: impl Fn(f64) -> f64) -> Vec<f64> {
         let f = midi_to_hz(midi);
