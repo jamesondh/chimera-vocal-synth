@@ -11,6 +11,7 @@ lyrics ──► router ──► FRONT END ──► syllables ──► BACK E
                         Pinyin: typed with tones
                         Russian: spelling rules
                         Spanish: spelling rules
+                        Vietnamese: spelling and six tones
                         explicit syllables
 ```
 
@@ -36,6 +37,7 @@ Korean and Mandarin need (`ɕ ʑ tɕ dʑ tʂ dʐ ɥ`, step 3), aspiration as the
 | Latin, when chosen | Turkish | nothing: spelling rules, stress by rule ([turkish.md](turkish.md)) | `phonetics/turkish.rs` |
 | Latin, when chosen | Spanish | nothing: spelling rules, written stress and dialect presets | `phonetics/spanish.rs` |
 | Latin, when chosen | Finnish | nothing: phonemic spelling rules, initial stress ([finnish.md](finnish.md)) | `phonetics/finnish.rs` |
+| Latin, when chosen | Vietnamese | nothing: spelling rules, six lexical tones (Northern default) | `phonetics/vietnamese.rs` |
 
 The router (`read_lyrics` in `syllables.rs`) sends each word to the front end whose script it is
 in, so a line can mix them (`我爱你 hello 빵야 nǐhǎo`). It also handles what every language
@@ -43,8 +45,9 @@ shares: melisma marks (`-` or `~` alone after a word, punctuation allowed after 
 phrase punctuation (ASCII and full-width `，。！？`) and word ends.
 
 Script can't tell Latin-script languages apart, so the player chooses which front end reads Latin
-script: English unless Turkish, Spanish or Finnish is chosen (`Lang` in `syllables.rs`; EN/TR/ES/FI
-in Speak and Sing). Toned pinyin and the other scripts are routed as before whichever is chosen.
+script: English unless Turkish, Spanish, Finnish or Vietnamese is chosen (`Lang` in `syllables.rs`;
+EN/TR/ES/FI/VI in Speak and Sing). Toned pinyin and the other scripts are routed as before
+whichever is chosen.
 
 Speak has its own router (`speak.rs`), since it reads free prose rather than lyrics: a line is split
 into script runs and each run goes to its reader. Han characters are Mandarin; other Latin words and
@@ -115,7 +118,7 @@ it, untried) and the stiff voice of tense stops. A Korean speaker's ear is still
 Hiragana, katakana (and half-width katakana) are read as they are written, with no dictionary:
 **kanji are not claimed.** A Han character goes to the Mandarin front end (a Chinese reading, or
 nothing when its lexicon isn't loaded) and the kana around it are sung, so type Japanese lyrics in
-kana, as most singing editors expect. Kana need no choice in the EN/TR/ES/FI setting (`Lang` only says
+kana, as most singing editors expect. Kana need no choice in the EN/TR/ES/FI/VI setting (`Lang` only says
 what Latin script is); which language a Han text is waits for more language choices ("Not yet").
 
 **One mora is one note**, the convention of Japanese singing, so a note is the unit the song counts
@@ -456,12 +459,14 @@ three of four comparisons.
 ## Not yet
 
 - **More language choices.** Routing by script can't tell German from English, or Cantonese and
-  Japanese from Mandarin, so Latin text is English unless it is toned pinyin, Turkish, Spanish or
-  Finnish is chosen, and Han characters are Mandarin (which leaves a Japanese kanji nowhere to go
-  but Mandarin's reading). Each new Latin-script language joins `Lang`, the one language setting (#40).
+  Japanese from Mandarin, so Latin text is English unless the player chooses toned pinyin or
+  Turkish, Spanish, Finnish or Vietnamese, and Han characters are Mandarin (which leaves a Japanese
+  kanji nowhere to go but Mandarin's reading). Each new Latin-script language joins `Lang`, the one
+  language setting (#40).
 - **Bends on live notes:** a key pressed in Sing or a note from the plugin (`plan_note_on`) sings
   the note's pitch.
-- **Tones in speech:** Speak draws each tone's citation contour (`mandarin::tone_pitch`), the
-  neutral tone after the tone before it and the third tone's dip only at a phrase's end; declination
-  and neighbouring tones leaning on each other (#48) aren't drawn yet.
+- **Tones in speech:** Speak draws Mandarin's citation contour (`mandarin::tone_pitch`), the
+  neutral tone after the tone before it and the third tone's dip only at a phrase's end, plus
+  Vietnamese's six lexical tone contours; declination and neighbouring tones leaning on each other
+  (#48) aren't drawn yet.
 - **IPA tone letters** (`˥˩`, #52) don't write bends yet.

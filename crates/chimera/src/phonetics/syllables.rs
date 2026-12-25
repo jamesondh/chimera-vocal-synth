@@ -8,8 +8,8 @@
 //! and the spelling is split to match for display ("twin-kle"). Hangul words go to
 //! [`super::korean`], one syllable per block, Cyrillic words to [`super::russian`], kana to
 //! [`super::japanese`], one mora per note. Latin script is English unless the player chooses
-//! Turkish or Spanish ([`Lang`], [`super::turkish`], [`super::spanish`]): the script can't tell
-//! them apart. Typed hyphens force syllable breaks; a lone "-" (or "~") holds the previous vowel
+//! Turkish, Spanish, Finnish or Vietnamese ([`Lang`]): the script can't tell them apart. Typed
+//! hyphens force syllable breaks; a lone "-" (or "~") holds the previous vowel
 //! onto the next note (melisma), as in vocaloid editors.
 
 use crate::anatomy::human::BodyMix;
@@ -19,6 +19,7 @@ use super::korean::Korean;
 use super::mandarin::{Mandarin, MandarinLexicon, Pinyin};
 use super::russian::Russian;
 use super::finnish::Finnish;
+use super::vietnamese::Vietnamese;
 use super::turkish::Turkish;
 use super::planner::is_vowel;
 use super::{Segment, Syllable};
@@ -515,9 +516,10 @@ pub fn lyrics_to_syllables(text: &str, g2p: &impl WordSource) -> Vec<Syllable> {
 }
 
 /// Lyrics → sung syllables through every built-in front end: pinyin (only words with tones; before
-/// the Latin-script language, which shares its alphabet), English (`g2p`), Turkish or Spanish,
-/// Korean, Russian, Japanese kana, and Mandarin with its lexicon (empty: Han characters are
-/// skipped). The one list the app, the wasm engine and the CLI all read lyrics through, so a new
+/// the Latin-script language, which shares its alphabet), English (`g2p`), Turkish, Spanish,
+/// Finnish or Vietnamese, Korean, Russian, Japanese kana, and Mandarin with its lexicon (empty:
+/// Han characters are skipped). The one list the app, the wasm engine and the CLI all read lyrics
+/// through, so a new
 /// front end can't be missing from one of them.
 pub fn lyrics_to_syllables_with(text: &str, g2p: &impl WordSource, zh: &MandarinLexicon) -> Vec<Syllable> {
     lyrics_in(text, g2p, zh, Lang::En)
@@ -532,13 +534,14 @@ pub enum Lang {
     Tr,
     Es,
     Fi,
+    Vi,
 }
 
 /// Lyrics → sung syllables through every built-in front end, with Latin script read as `lang`:
 /// pinyin (only words with tones; before the Latin-script language, which shares its alphabet),
-/// English (`g2p`), Turkish, Spanish or Finnish, Korean, Russian, Japanese kana, and Mandarin with
-/// its lexicon (empty: Han characters are skipped). The one list the app, the wasm engine and the
-/// CLI all read lyrics through, so a new front end can't be missing from one of them.
+/// English (`g2p`), Turkish, Spanish, Finnish or Vietnamese, Korean, Russian, Japanese kana, and
+/// Mandarin with its lexicon (empty: Han characters are skipped). The one list the app, the wasm
+/// engine and the CLI all read lyrics through, so a new front end can't be missing from one of them.
 pub fn lyrics_in(text: &str, g2p: &impl WordSource, zh: &MandarinLexicon, lang: Lang) -> Vec<Syllable> {
     match lang {
         Lang::En => read_lyrics(text, &[&Pinyin, &English(g2p), &Korean, &Russian, &Japanese, &Mandarin(zh)]),
@@ -555,5 +558,6 @@ pub fn lyrics_in(text: &str, g2p: &impl WordSource, zh: &MandarinLexicon, lang: 
             super::finnish::adjust_boundaries(&mut out);
             out
         }
+        Lang::Vi => read_lyrics(text, &[&Vietnamese, &Korean, &Russian, &Japanese, &Mandarin(zh)]),
     }
 }

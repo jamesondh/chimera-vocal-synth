@@ -212,10 +212,10 @@ export interface Plan {
   end: number;
 }
 
-/** The language Latin-script words are read in: their script can't tell English, Turkish, Spanish
- *  and Finnish apart, so the player chooses (Rust's `syllables::Lang`). Hangul and Cyrillic go to
- *  their own front ends. */
-export type Lang = "en" | "tr" | "es" | "fi";
+/** The language Latin-script words are read in: their script can't tell English, Turkish, Spanish,
+ *  Finnish and Vietnamese apart, so the player chooses (Rust's `syllables::Lang`). Hangul and
+ *  Cyrillic go to their own front ends. */
+export type Lang = "en" | "tr" | "es" | "fi" | "vi";
 
 export interface Phrase {
   segments: Segment[];

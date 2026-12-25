@@ -2,13 +2,14 @@
 //! router (`syllables::lyrics_in`) gives each lyric word its front end.
 //!
 //! - Han characters are Mandarin, always.
-//! - Latin words are the chosen language's (the chip: English, Turkish, Spanish or Finnish), and so are
-//!   numbers, with the punctuation inside and around them ("1.923,5", "-3,05", "womens'"). A
+//! - Latin words are the chosen language's (the chip: English, Turkish, Spanish, Finnish or
+//!   Vietnamese), and so are numbers, with the punctuation inside and around them ("1.923,5",
+//!   "-3,05", "womens'"). A
 //!   sentence whose every Latin word parses as toned pinyin, with two tones written (marks or
 //!   numbers: "nǐ hǎo", "nǐhǎo", "Xī’ān", "ni3-hao3") or Han or kana beside it ("hǎo か"), is a
 //!   line of pinyin, and those words are Mandarin. Two tones alone count only with the English
-//!   chip: with Spanish, Turkish or Finnish picked, Latin text is that language ("Sí, tú." is
-//!   Spanish), and pinyin needs Han or kana beside it. One other word ("Māori is spoken", "He3 is
+//!   chip: with Spanish, Turkish, Finnish or Vietnamese picked, Latin text is that language
+//!   ("Sí, tú." is Spanish), and pinyin needs Han or kana beside it. One other word ("Māori is spoken", "He3 is
 //!   light") keeps them all with the chip, and so does one tone on its own ("Māori.", "élan.",
 //!   "He3 42", "Dé", "xièxie"): too little to tell, so English prose stays English.
 //! - Text with no Mandarin is read by the chip's own reader, whole, as it always was.
@@ -22,7 +23,7 @@ use super::english::{EnglishG2P, Phrase, normalize_apostrophes};
 use super::mandarin::{MandarinLexicon, Pinyin, SpokenPhrase, is_han, is_phrase_punct, tone_mark};
 use super::syllables::{FrontEnd, Lang};
 use super::spanish::SpanishG2P;
-use super::{Intonation, Segment, finnish, turkish};
+use super::{Intonation, Segment, finnish, turkish, vietnamese};
 
 /// A stretch of a phrase and the reader it goes to.
 #[derive(Debug, PartialEq)]
@@ -195,6 +196,7 @@ fn latin_words(text: &str, lang: Lang, g2p: &EnglishG2P, es: &SpanishG2P) -> (Ve
         Lang::Tr => turkish::speak_words(text),
         Lang::Es => es.speak_words(text),
         Lang::Fi => finnish::speak_words(text),
+        Lang::Vi => vietnamese::speak_words(text),
         Lang::En => {
             let (mut segs, said) = g2p.speak_words(text);
             for s in &mut segs {
@@ -215,6 +217,7 @@ pub fn to_phrases(text: &str, lang: Lang, g2p: &EnglishG2P, es: &SpanishG2P, zh:
             Lang::Tr => turkish::to_phrases(text),
             Lang::Es => es.to_phrases(text),
             Lang::Fi => finnish::to_phrases(text),
+            Lang::Vi => vietnamese::to_phrases(text),
         };
     }
     let mut phrases = Vec::new();

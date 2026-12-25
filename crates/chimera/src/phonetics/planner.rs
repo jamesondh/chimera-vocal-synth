@@ -113,6 +113,7 @@ pub fn expand(ipa: &str) -> Option<&'static [&'static str]> {
         // rising diphthongs: a short close glide into the main vowel (Mandarin's medials: 话 ua,
         // 天 iɛ, 学 yɛ), written as one nucleus so the glide sings on the beat, inside the note
         "ia" => &["i", "a"],
+        "iə" => &["i", "ə"],
         "iɛ" => &["i", "ɛ"],
         "iɑ" => &["i", "ɑ"],
         "iʊ" => &["i", "ʊ"],
@@ -120,6 +121,7 @@ pub fn expand(ipa: &str) -> Option<&'static [&'static str]> {
         "uo" => &["u", "o"],
         "uɑ" => &["u", "ɑ"],
         "uə" => &["u", "ə"],
+        "ɯə" => &["ɯ", "ə"],
         "yɛ" => &["y", "ɛ"],
         // Mandarin's er: a central (er4: open) start, the r-colouring arriving in the held vowel
         "əɝ" => &["ə", "ɝ"],
@@ -152,7 +154,7 @@ pub fn expand(ipa: &str) -> Option<&'static [&'static str]> {
 
 /// A rising nucleus (a rising diphthong or a triphthong): its first part is a short glide.
 pub fn is_rising(ipa: &str) -> bool {
-    matches!(ipa, "ia" | "iɛ" | "iɑ" | "iʊ" | "ua" | "uo" | "uɑ" | "uə" | "yɛ" | "uɔ" | "əɝ" | "aɝ" | "iaʊ" | "iəʊ" | "uaɪ" | "ueɪ" | "u̠a" | "u̠ɔ" | "u̠ɑ" | "u̠ə" | "u̠aɪ" | "u̠eɪ" | "iʊ̠" | "iaʊ̠" | "iəʊ̠")
+    matches!(ipa, "ia" | "iə" | "iɛ" | "iɑ" | "iʊ" | "ua" | "uo" | "uɑ" | "uə" | "ɯə" | "yɛ" | "uɔ" | "əɝ" | "aɝ" | "iaʊ" | "iəʊ" | "uaɪ" | "ueɪ" | "u̠a" | "u̠ɔ" | "u̠ɑ" | "u̠ə" | "u̠aɪ" | "u̠eɪ" | "iʊ̠" | "iaʊ̠" | "iəʊ̠")
 }
 
 /// A rising nucleus's on-glide (its first part), sung short at the note's start.

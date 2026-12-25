@@ -622,7 +622,7 @@ pub fn notes(ctx: &Ctx, a: &[String]) -> Result<(), String> {
     let vibrato = j["vibrato"].as_f64().unwrap_or(35.0);
     let raw: Vec<[f64; 2]> = serde_json::from_value(j["notes"].clone()).map_err(|e| format!("notes: {e}"))?;
     // "syllables" sing what a language front end wrote; otherwise the lyrics go through the front
-    // ends, Latin script read as "lang" ("en", the default, "tr" or "es"), with "dialect" for Spanish
+    // ends, Latin script read as "lang" ("en", the default, "tr", "es", "fi" or "vi"), with "dialect" for Spanish
     let syl: Vec<Syllable> = if j.get("syllables").is_some() {
         // precomputed syllables carry their own sounds: `lang` and `dialect` are not read, so a
         // file with "lang": "ko" (or null) renders as it did before Spanish existed
