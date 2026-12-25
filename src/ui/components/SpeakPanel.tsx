@@ -22,6 +22,7 @@ const EXAMPLES: Record<Lang, string[]> = {
   tr: ["Merhaba, nasılsın?", "Bugün hava çok güzel.", "Türkçe konuşabiliyor musun?", "Şu köşe yaz köşesi, şu köşe kış köşesi."],
   es: ["Hola. ¿Me oyes?", "El rápido zorro marrón salta sobre el perro perezoso.", "Cada sonido es aire que pasa por una garganta.", "En medio de la guerra, el país luchaba por mantener un caldo caliente."],
   fi: ["Hei, kuuletko minua?", "Revontulet leiskuvat talven yllä.", "Vesihiisi sihisi hississä.", "Yöllä Suomi soi hiljaa.", "Ärrän kierrän ympäri orren, ässän pistän taskuun."],
+  ar: ["\u0635\u064e\u0648\u0652\u062a\u064c \u0648\u064e\u0627\u0636\u0650\u062d\u064c \u064a\u064e\u062a\u064e\u062d\u064e\u0631\u064e\u0651\u0643\u064f \u0641\u0650\u064a \u0627\u0644\u0652\u0647\u064e\u0648\u064e\u0627\u0621\u0650."],
 };
 
 // IPA pulmonic consonant chart (rows = manner, columns = place); empty cells are null
@@ -167,6 +168,8 @@ export function SpeakRight() {
   const setLang = useSing((s) => s.setLang);
   const dialect = useSing((s) => s.dialect);
   const setDialect = useSing((s) => s.setDialect);
+  const arabicDialect = useSing((s) => s.arabicDialect);
+  const setArabicDialect = useSing((s) => s.setArabicDialect);
   // kept in a store, so the plugin saves them with the project and reads them on the audio thread
   const { text, ipa, rate, edit } = useSpeech();
   const setText = (v: string) => edit({ text: v });
@@ -190,7 +193,7 @@ export function SpeakRight() {
     // the plugin says the next line, as a note would
     if (inPlugin) return engine.pluginSpeak();
     setBusy(true);
-    await speakText(text, { ipa, lang, dialect, body, rate, f0 }, async () => {
+    await speakText(text, { ipa, lang, dialect, arabicDialect, body, rate, f0 }, async () => {
       await start();
       // the audio didn't start (the error shows on the bar): speaking would only light Stop
       if (!useStore.getState().started) throw new Error("no audio");
@@ -235,7 +238,7 @@ export function SpeakRight() {
           <Slider label="Rate" value={rate} min={0.5} max={1.8} onChange={setRate} format={(v) => `${v.toFixed(2)}×`} />
         </div>
         {/* the plugin reads Latin script as English (other scripts by their own front ends) */}
-        {!inPlugin && <LangPick value={lang} onChange={pickLang} off={ipa} dialect={dialect} onDialectChange={pickDialect} />}
+        {!inPlugin && <LangPick value={lang} onChange={pickLang} off={ipa} dialect={dialect} onDialectChange={pickDialect} arabicDialect={arabicDialect} onArabicDialect={setArabicDialect} />}
         <Chip on={ipa} onClick={() => setIpa(!ipa)}>
           Text is IPA
         </Chip>

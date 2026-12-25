@@ -96,7 +96,7 @@ test("Speak keeps the weak vowel and unaspirated coda in IPA without a phrase se
 });
 
 const male = { female: 0, child: 0 };
-const say = async (text: string, lang: "en" | "tr" | "fi" = "en") => (await speakText(text, { ipa: false, lang, body: male, rate: 1, f0: 110 }))!;
+const say = async (text: string, lang: "en" | "tr" | "fi" | "ar" = "en") => (await speakText(text, { ipa: false, lang, body: male, rate: 1, f0: 110 }))!;
 const words = (s: Awaited<ReturnType<typeof say>>) => s.words.map((w) => w.text);
 
 // Speak splits a line into script runs and gives each its reader (crates/chimera/src/phonetics/
@@ -138,4 +138,19 @@ describe("Speak's script runs", () => {
     expect(words(await say("Xī’ān"))).toEqual(["Xī", "ān"]);
     expect(words(await say("ni3-hao3"))).toEqual(["ni3", "hao3"]);
   });
+});
+
+
+test("Arabic is its own Rust Speak run and keeps the selected Latin reader", async () => {
+  const arabic = "\u{0645}\u{064e}\u{0631}\u{0652}\u{062d}\u{064e}\u{0628}\u{064b}\u{0627}";
+  const tr = await say(`\u{00E7}ok g\u{00FC}zel ${arabic}`, "tr");
+  expect(tr.transcription.startsWith(transcribe(turkishPhrases("\u{00E7}ok g\u{00FC}zel")))).toBe(true);
+  expect(words(tr)).toContain(arabic);
+
+  const en = await say("Hello.");
+  const mixed = await say(`Hello. ${arabic}`, "ar");
+  expect(mixed.words.map((w) => w.text)).toContain("hello");
+  expect(mixed.words.map((w) => w.text)).toContain(arabic);
+  expect(mixed.plan.segments.slice(0, en.plan.segments.length).map((s) => [s.ipa, s.t1 - s.t0]))
+    .toEqual(en.plan.segments.map((s) => [s.ipa, s.t1 - s.t0]));
 });

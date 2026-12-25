@@ -18,6 +18,7 @@
 //! other runs by the chip's word reader; English words keep English speech's timing and stop
 //! aspiration (`Segment::english`). A new script plugs in as another kind of run.
 
+use super::arabic::{self, ArabicDialect};
 use super::english::{EnglishG2P, Phrase, normalize_apostrophes};
 use super::mandarin::{MandarinLexicon, Pinyin, SpokenPhrase, is_han, is_phrase_punct, tone_mark};
 use super::syllables::{FrontEnd, Lang};
@@ -27,6 +28,8 @@ use super::{Intonation, Segment, finnish, turkish};
 /// A stretch of a phrase and the reader it goes to.
 #[derive(Debug, PartialEq)]
 enum Run {
+    /// Arabic words and marks, read by the Arabic front end
+    Arabic(String),
     /// Han characters, the pinyin of a line of pinyin, and the other scripts Sing's router reads
     Mandarin(String),
     /// Latin words and numbers, for the chip's reader
@@ -104,43 +107,57 @@ fn is_neutral(c: char) -> bool {
 
 /// A phrase's text split into runs (its curly apostrophes already straight); `pinyin_line`: its
 /// sentence is a line of pinyin, so its words are Mandarin.
+fn is_arabic_mark(c: char) -> bool {
+    matches!(c as u32, 0x0610..=0x061A | 0x064B..=0x065F | 0x0670 | 0x06D6..=0x06ED | 0x08D3..=0x08FF)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Route { Arabic, Mandarin, Latin }
+
+/// A phrase split into Arabic, Mandarin and selected-language runs. Arabic letters are recognized
+/// by the same predicate as the Arabic reader, including borrowed letters and presentation forms.
 fn runs(text: &str, pinyin_line: bool) -> Vec<Run> {
-    fn push(out: &mut Vec<Run>, latin: bool, piece: &str) {
-        match (out.last_mut(), latin) {
-            (Some(Run::Latin(t)), true) | (Some(Run::Mandarin(t)), false) => t.push_str(piece),
-            _ => out.push(if latin { Run::Latin(piece.into()) } else { Run::Mandarin(piece.into()) }),
+    fn push(out: &mut Vec<Run>, route: Route, piece: &str) {
+        match (out.last_mut(), route) {
+            (Some(Run::Arabic(t)), Route::Arabic)
+            | (Some(Run::Mandarin(t)), Route::Mandarin)
+            | (Some(Run::Latin(t)), Route::Latin) => t.push_str(piece),
+            (_, Route::Arabic) => out.push(Run::Arabic(piece.into())),
+            (_, Route::Mandarin) => out.push(Run::Mandarin(piece.into())),
+            (_, Route::Latin) => out.push(Run::Latin(piece.into())),
         }
     }
     let cs: Vec<char> = text.chars().collect();
-    // each char's run: Some(true) the chip's, Some(false) Mandarin's, None not yet decided
-    let mut latin: Vec<Option<bool>> = cs.iter().map(|&c| (!is_neutral(c) && !c.is_whitespace()).then_some(false)).collect();
-    for t in latin_tokens(&cs) {
-        let l = is_number(&cs, t) || !pinyin_line;
-        latin[t.0..t.1].fill(Some(l));
+    let mut route: Vec<Option<Route>> = cs.iter().enumerate().map(|(i, &c)| {
+        if arabic::is_letter(c) || (is_arabic_mark(c) && i > 0 && arabic::is_letter(cs[i - 1])) {
+            Some(Route::Arabic)
+        } else if !is_neutral(c) && !c.is_whitespace() {
+            Some(Route::Mandarin)
+        } else { None }
+    }).collect();
+    for (a, b) in latin_tokens(&cs) {
+        route[a..b].fill(Some(if is_number(&cs, (a,b)) || !pinyin_line { Route::Latin } else { Route::Mandarin }));
     }
-    // a stretch of punctuation goes to the chip's reader if a Latin word or number touches it
     let mut i = 0;
     while i < cs.len() {
-        if latin[i].is_none() && is_neutral(cs[i]) {
+        if route[i].is_none() && is_neutral(cs[i]) {
             let mut j = i;
-            while j < cs.len() && latin[j].is_none() && is_neutral(cs[j]) {
-                j += 1;
-            }
-            // the words on either side, past any spaces ("你好 − 3,05": the minus is the number's)
-            let before = cs[..i].iter().rposition(|c| !c.is_whitespace()).map(|k| latin[k]);
-            let after = cs[j..].iter().position(|c| !c.is_whitespace()).map(|k| latin[j + k]);
-            let touches = before == Some(Some(true)) || after == Some(Some(true));
-            latin[i..j].fill(Some(touches));
+            while j < cs.len() && route[j].is_none() && is_neutral(cs[j]) { j += 1; }
+            let before = cs[..i].iter().rposition(|c| !c.is_whitespace()).and_then(|k| route[k]);
+            let after = cs[j..].iter().position(|c| !c.is_whitespace()).and_then(|k| route[j+k]);
+            let touched = before.filter(|r| matches!(r, Route::Latin | Route::Arabic)).or_else(|| after.filter(|r| matches!(r, Route::Latin | Route::Arabic))).unwrap_or(Route::Mandarin);
+            route[i..j].fill(Some(touched));
             i = j;
-        } else {
-            i += 1;
-        }
+        } else { i += 1; }
     }
-    let mut out: Vec<Run> = Vec::new();
-    for (c, l) in cs.iter().zip(latin) {
-        // a space belongs to the run it's in (it parts words; the readers skip it)
-        let l = l.unwrap_or(matches!(out.last(), Some(Run::Latin(_))));
-        push(&mut out, l, &c.to_string());
+    let mut out = Vec::new();
+    for (i, c) in cs.iter().enumerate() {
+        let r = route[i].unwrap_or_else(|| match out.last() {
+            Some(Run::Latin(_)) => Route::Latin,
+            Some(Run::Arabic(_)) => Route::Arabic,
+            _ => Route::Mandarin,
+        });
+        push(&mut out, r, &c.to_string());
     }
     out
 }
@@ -160,7 +177,7 @@ fn phrases_of(text: &str, lang: Lang) -> Vec<(String, String, bool)> {
     for (i, &c) in cs.iter().enumerate() {
         // a number's point or comma ("1.923,5", "3,05", "12:30") is part of the number
         let in_number = matches!(c, '.' | ',' | ':') && i > 0 && cs[i - 1].is_ascii_digit() && cs.get(i + 1).is_some_and(char::is_ascii_digit);
-        if is_phrase_punct(c) && !in_number {
+        if (is_phrase_punct(c) || matches!(c, '\u{060C}' | '\u{061B}' | '\u{061F}')) && !in_number {
             delim.push(c);
         } else {
             if !delim.is_empty() {
@@ -195,7 +212,7 @@ fn latin_words(text: &str, lang: Lang, g2p: &EnglishG2P, es: &SpanishG2P) -> (Ve
         Lang::Tr => turkish::speak_words(text),
         Lang::Es => es.speak_words(text),
         Lang::Fi => finnish::speak_words(text),
-        Lang::En => {
+        Lang::En | Lang::Ar => {
             let (mut segs, said) = g2p.speak_words(text);
             for s in &mut segs {
                 s.english = true;
@@ -209,9 +226,14 @@ fn latin_words(text: &str, lang: Lang, g2p: &EnglishG2P, es: &SpanishG2P) -> (Ve
 /// chip, the reader of Latin words (`es` reads Spanish, with its dialect); `zh` is Mandarin's lexicon
 /// (empty: Han characters are skipped, pinyin still read).
 pub fn to_phrases(text: &str, lang: Lang, g2p: &EnglishG2P, es: &SpanishG2P, zh: &MandarinLexicon) -> Vec<Phrase> {
-    if !is_mandarin_text(text, lang) {
+    to_phrases_with_arabic_dialect(text, lang, g2p, es, zh, ArabicDialect::default())
+}
+
+pub fn to_phrases_with_arabic_dialect(text: &str, lang: Lang, g2p: &EnglishG2P, es: &SpanishG2P, zh: &MandarinLexicon, arabic_dialect: ArabicDialect) -> Vec<Phrase> {
+    let has_arabic = text.chars().any(arabic::is_letter);
+    if !is_mandarin_text(text, lang) && !has_arabic {
         return match lang {
-            Lang::En => g2p.to_phrases(text),
+            Lang::En | Lang::Ar => g2p.to_phrases(text),
             Lang::Tr => turkish::to_phrases(text),
             Lang::Es => es.to_phrases(text),
             Lang::Fi => finnish::to_phrases(text),
@@ -222,6 +244,11 @@ pub fn to_phrases(text: &str, lang: Lang, g2p: &EnglishG2P, es: &SpanishG2P, zh:
         let mut phrase = SpokenPhrase::default();
         for run in runs(&part, pinyin_line) {
             match run {
+                Run::Arabic(t) => {
+                    for p in arabic::text_to_phrases_with_lang(&t, g2p, arabic_dialect, lang) {
+                        phrase.other(p.segments, p.words);
+                    }
+                }
                 Run::Latin(t) => {
                     let (segs, said) = latin_words(&t, lang, g2p, es);
                     phrase.other(segs, said);
@@ -248,6 +275,7 @@ mod tests {
             .map(|r| match r {
                 Run::Mandarin(t) => format!("zh:{}", t.trim()),
                 Run::Latin(t) => format!("la:{}", t.trim()),
+                Run::Arabic(t) => format!("ar:{}", t.trim()),
             })
             .collect()
     }
@@ -281,7 +309,7 @@ mod tests {
             .flat_map(|(p, _, line)| runs(&p, line))
             .filter_map(|r| match r {
                 Run::Latin(t) => Some(t.trim().to_string()),
-                Run::Mandarin(_) => None,
+                Run::Mandarin(_) | Run::Arabic(_) => None,
             })
             .collect()
     }
@@ -353,8 +381,26 @@ mod tests {
         assert!(is_mandarin_text("nǐ hǎo", Lang::En));
         // the Spanish reader gets the whole sentence, as without the router
         let (g2p, zh, es) = (EnglishG2P::default(), MandarinLexicon::default(), SpanishG2P::new());
-        let words: Vec<String> = to_phrases("Sí, tú.", Lang::Es, &g2p, &es, &zh).into_iter().flat_map(|p| p.words).collect();
+        let words: Vec<String> = to_phrases("S\u{00ED}, t\u{00FA}.", Lang::Es, &g2p, &es, &zh).into_iter().flat_map(|p| p.words).collect();
         let alone: Vec<String> = es.to_phrases("Sí, tú.").into_iter().flat_map(|p| p.words).collect();
         assert_eq!(words, alone);
     }
+
+    #[test]
+    fn arabic_is_a_run_and_other_words_keep_the_selected_reader() {
+        let got = runs("hello \u{0645}\u{064e}\u{0631}\u{0652}\u{062d}\u{064e}\u{0628}\u{064b}\u{0627} world", false);
+        assert_eq!(got, [
+            Run::Latin("hello ".into()),
+            Run::Arabic("\u{0645}\u{064e}\u{0631}\u{0652}\u{062d}\u{064e}\u{0628}\u{064b}\u{0627} ".into()),
+            Run::Latin("world".into()),
+        ]);
+        let (g2p, es, zh) = (EnglishG2P::default(), SpanishG2P::new(), MandarinLexicon::default());
+        let tr = to_phrases("\u{00E7}ok g\u{00FC}zel \u{0643}\u{064e}\u{062a}\u{064e}\u{0628}\u{064e}", Lang::Tr, &g2p, &es, &zh);
+        let expected = turkish::to_phrases("\u{00E7}ok g\u{00FC}zel");
+        assert_eq!(tr[0].segments.iter().take(expected[0].segments.len()).map(|s| s.ipa.as_str()).collect::<Vec<_>>(), expected[0].segments.iter().map(|s| s.ipa.as_str()).collect::<Vec<_>>());
+        assert!(tr[0].words.iter().any(|w| w == "\u{0643}\u{064e}\u{062a}\u{064e}\u{0628}\u{064e}"));
+        assert!(!runs("hello \u{FD3F}", false).iter().any(|r| matches!(r, Run::Arabic(_))));
+        assert!(runs("\u{067E}\u{064f}\u{067E}\u{0652} \u{06AF}\u{064f}\u{06AF}\u{064f}", false).iter().any(|r| matches!(r, Run::Arabic(_))));
+    }
+
 }

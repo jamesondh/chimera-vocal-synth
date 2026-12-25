@@ -13,8 +13,9 @@ use chimera::phonetics::planner::{self, PhraseInput, PlanOptions};
 use chimera::phonetics::sing::{self, MelismaOptions, NoteOnOptions, SongOptions, SungNote};
 use chimera::phonetics::english::EnglishG2P;
 use chimera::phonetics::mandarin::MandarinLexicon;
+use chimera::phonetics::arabic::ArabicDialect;
 use chimera::phonetics::spanish::SpanishG2P;
-use chimera::phonetics::syllables::{Lang, lyrics_in};
+use chimera::phonetics::syllables::{Lang, lyrics_in_with_dialect};
 use chimera::phonetics::{Segment, Syllable, finnish, ipa, songs, turkish, vowel_data};
 use chimera::voice::human_airway::HumanAirway;
 use serde_json::{Value, json};
@@ -145,7 +146,7 @@ fn dispatch(st: &mut State, req: &Value) -> Res {
             let text = arg::<String>(req, "text")?;
             let lang = arg::<Option<Lang>>(req, "lang")?.unwrap_or_default();
             let phrases = match lang {
-                Lang::En => st.g2p.to_phrases(&text),
+                Lang::En | Lang::Ar => st.g2p.to_phrases(&text),
                 Lang::Tr => turkish::to_phrases(&text),
                 Lang::Es => {
                     let mut es = SpanishG2P::new();
@@ -161,7 +162,7 @@ fn dispatch(st: &mut State, req: &Value) -> Res {
             let reduce = arg::<Option<bool>>(req, "reduce")?.unwrap_or(true);
             let lang = arg::<Option<Lang>>(req, "lang")?.unwrap_or_default();
             match lang {
-                Lang::En => to_json(&st.g2p.word(&word, reduce)),
+                Lang::En | Lang::Ar => to_json(&st.g2p.word(&word, reduce)),
                 Lang::Tr => to_json(&turkish::word(&word, true)),
                 Lang::Es => {
                     let mut es = SpanishG2P::new();
@@ -184,9 +185,9 @@ fn dispatch(st: &mut State, req: &Value) -> Res {
             if lang == Lang::Es {
                 let mut es = SpanishG2P::new();
                 apply_dialect(&mut es, req)?;
-                to_json(&lyrics_in(&text, &es, &st.mandarin, lang))
+                to_json(&lyrics_in_with_dialect(&text, &es, &st.mandarin, lang, arg::<Option<ArabicDialect>>(req, "arabicDialect")?.unwrap_or_default()))
             } else {
-                to_json(&lyrics_in(&text, &st.g2p, &st.mandarin, lang))
+                to_json(&lyrics_in_with_dialect(&text, &st.g2p, &st.mandarin, lang, arg::<Option<ArabicDialect>>(req, "arabicDialect")?.unwrap_or_default()))
             }
         }
         // Turkish and Finnish need no dictionary: their spelling rules are the G2P
@@ -198,7 +199,7 @@ fn dispatch(st: &mut State, req: &Value) -> Res {
         "speakPhrases" => {
             let mut es = SpanishG2P::new();
             apply_dialect(&mut es, req)?;
-            to_json(&chimera::phonetics::speak::to_phrases(&arg::<String>(req, "text")?, arg::<Option<Lang>>(req, "lang")?.unwrap_or_default(), &st.g2p, &es, &st.mandarin))
+            to_json(&chimera::phonetics::speak::to_phrases_with_arabic_dialect(&arg::<String>(req, "text")?, arg::<Option<Lang>>(req, "lang")?.unwrap_or_default(), &st.g2p, &es, &st.mandarin, arg::<Option<ArabicDialect>>(req, "arabicDialect")?.unwrap_or_default()))
         }
         // whether Speak reads Mandarin in the text with the chip `lang` (Han characters, or a line
         // of toned pinyin)

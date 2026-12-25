@@ -4,7 +4,7 @@
  */
 import { create } from "zustand";
 import { inPlugin } from "../audio/pluginBridge.ts";
-import type { BodyMix } from "../wasm/types.ts";
+import type { ArabicDialect, BodyMix } from "../wasm/types.ts";
 import { EnglishG2P, MandarinLexicon, hasHan, isMandarinText, speakPhrases as readText, type DialectPreset, type Lang, type Phrase } from "../wasm/engine.ts";
 import { tokenizeIpa } from "../wasm/engine.ts";
 import { planPhrases, type Plan, type Segment } from "../wasm/engine.ts";
@@ -103,7 +103,7 @@ export function speakPhrases(phrases: { segments: Segment[]; intonation?: "state
  * body changing) or asked to say something else; a rebuild of the audio done meanwhile doesn't
  * stop it.
  */
-export async function speakText(text: string, o: { ipa: boolean; lang?: Lang; dialect?: DialectPreset; body: BodyMix; rate: number; f0: number }, ready?: () => Promise<void>): Promise<SpokenPlan | null> {
+export async function speakText(text: string, o: { ipa: boolean; lang?: Lang; dialect?: DialectPreset; arabicDialect?: ArabicDialect; body: BodyMix; rate: number; f0: number }, ready?: () => Promise<void>): Promise<SpokenPlan | null> {
   const token = ++speakToken;
   await ready?.();
   if (token !== speakToken || !text.trim()) return null;
@@ -117,13 +117,13 @@ export async function speakText(text: string, o: { ipa: boolean; lang?: Lang; di
     mandarin = isMandarinText(text, lang);
     // the dictionary unavailable, the letter-to-sound rules still work; the lexicon unavailable,
     // Han characters aren't said
-    await Promise.all([lang === "en" || mandarin ? g2p.load().catch(() => {}) : null, mandarin && hasHan(text) ? zh.load().catch(() => {}) : null]);
+    await Promise.all([lang === "en" || lang === "ar" || mandarin ? g2p.load().catch(() => {}) : null, mandarin && hasHan(text) ? zh.load().catch(() => {}) : null]);
     // stopped or replaced while the dictionaries loaded (the first time, a download)
     if (token !== speakToken) return null;
-    phrases = readText(text, lang, o.dialect);
+    phrases = readText(text, lang, o.dialect, o.arabicDialect);
   }
   if (!phrases.length) return null;
-  return speakPhrases(phrases, { ...o, englishSpeech: o.ipa || (!mandarin && lang === "en"), lang });
+  return speakPhrases(phrases, { ...o, englishSpeech: o.ipa || (!mandarin && (lang === "en" || lang === "ar")), lang });
 }
 
 /** The player stops speech (Stop, the tab, the body): what is being said, and text still waiting. */

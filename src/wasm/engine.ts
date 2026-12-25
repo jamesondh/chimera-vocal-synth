@@ -8,7 +8,7 @@ import { call } from "./chimera.ts";
 import { CREATURE_VISUALS } from "../ui/creatureVisuals.ts";
 import type {
   ArticKey, ArticSpec, BeatPreset, BodyMix, BeatSound, BeatStep, CreatureDef, CreatureTelemetry, DemoSong, Gesture, HumanArtic, HumanBody,
-  HumanFrame, Lang, Phrase, Plan, Segment, SkippedIpa, SungNote, Syllable, VoiceSource, VowelRef,
+  HumanFrame, Lang, ArabicDialect, Phrase, Plan, Segment, SkippedIpa, SungNote, Syllable, VoiceSource, VowelRef,
 } from "./types.ts";
 
 export type * from "./types.ts";
@@ -163,8 +163,8 @@ export class MandarinLexicon {
  * (`lang`: English through the page's dictionary, see EnglishG2P, Turkish or Spanish), Korean, Russian,
  * and Mandarin once its lexicon is loaded.
  */
-export function lyricsToSyllables(text: string, lang: Lang = "en", dialect?: DialectPreset): Syllable[] {
-  return call("lyricsToSyllables", { text, lang, dialect });
+export function lyricsToSyllables(text: string, lang: Lang = "en", dialect?: DialectPreset, arabicDialect: ArabicDialect = "msa"): Syllable[] {
+  return call("lyricsToSyllables", { text, lang, dialect, arabicDialect });
 }
 
 /**
@@ -190,8 +190,8 @@ export function finnishPhrases(text: string): Phrase[] {
  * Latin words and numbers are read as `lang` (English through the page's dictionary). Text with no
  * Mandarin is read by `lang`'s reader, whole. `dialect` is a Spanish preset name (neutro, rioplatense, castellano).
  */
-export function speakPhrases(text: string, lang: Lang = "en", dialect?: DialectPreset): Phrase[] {
-  return call("speakPhrases", { text, lang, dialect });
+export function speakPhrases(text: string, lang: Lang = "en", dialect?: DialectPreset, arabicDialect: ArabicDialect = "msa"): Phrase[] {
+  return call("speakPhrases", { text, lang, dialect, arabicDialect });
 }
 
 /** Whether Speak reads Mandarin in `text` with the chip `lang`: a phrase with Han characters, or a
