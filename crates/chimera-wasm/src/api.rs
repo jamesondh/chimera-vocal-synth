@@ -15,7 +15,7 @@ use chimera::phonetics::english::EnglishG2P;
 use chimera::phonetics::mandarin::MandarinLexicon;
 use chimera::phonetics::spanish::SpanishG2P;
 use chimera::phonetics::syllables::{Lang, lyrics_in};
-use chimera::phonetics::{Segment, Syllable, finnish, ipa, songs, turkish, vowel_data};
+use chimera::phonetics::{Segment, Syllable, finnish, ipa, songs, turkish, vietnamese, vowel_data};
 use chimera::voice::human_airway::HumanAirway;
 use serde_json::{Value, json};
 use std::cell::RefCell;
@@ -153,6 +153,7 @@ fn dispatch(st: &mut State, req: &Value) -> Res {
                     es.to_phrases(&text)
                 }
                 Lang::Fi => finnish::to_phrases(&text),
+                Lang::Vi => vietnamese::to_phrases(&text),
             };
             to_json(&phrases)
         }
@@ -169,13 +170,14 @@ fn dispatch(st: &mut State, req: &Value) -> Res {
                     to_json(&es.word(&word, reduce))
                 }
                 Lang::Fi => to_json(&finnish::word(&word)),
+                Lang::Vi => to_json(&vietnamese::word(&word)),
             }
         }
         "zhLoad" => {
             st.mandarin.load(&arg::<String>(req, "text")?);
             Ok(json!(true))
         }
-        // every built-in front end: pinyin, English, Turkish, Spanish or Finnish (`lang`, the
+        // every built-in front end: pinyin, English, Turkish, Spanish, Finnish or Vietnamese (`lang`, the
         // language of Latin-script words; unset: English), Korean, Russian, and Mandarin once its
         // lexicon is loaded
         "lyricsToSyllables" => {
@@ -192,6 +194,7 @@ fn dispatch(st: &mut State, req: &Value) -> Res {
         // Turkish and Finnish need no dictionary: their spelling rules are the G2P
         "trPhrases" => to_json(&turkish::to_phrases(&arg::<String>(req, "text")?)),
         "fiPhrases" => to_json(&finnish::to_phrases(&arg::<String>(req, "text")?)),
+        "viPhrases" => to_json(&vietnamese::to_phrases(&arg::<String>(req, "text")?)),
         // Speak's text, split into script runs (speak.rs): Han characters (once the lexicon is
         // loaded) and lines of toned pinyin are Mandarin, other Latin words and numbers the chip's
         // (Spanish with the request's `dialect`)

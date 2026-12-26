@@ -85,6 +85,8 @@ fn table(ipa: &str, lang: Lang) -> Option<(f64, f64)> {
         "y" => (155.0, 55.0),
         "ø" => (190.0, 70.0),
         "ɯ" => (135.0, 40.0),
+        // Vietnamese rising nuclei (the high vowel opens into a central off-target).
+        "iə" | "uə" | "ɯə" => (230.0, 120.0),
         // Finnish diphthongs (shared duration before `plan_timed` splits them 55/45 in speech);
         // `oi` was handled per language above.
         "ie" | "ʊɔ" | "yœ" | "ɑ̠i" | "ɑ̠u̝" | "ou̝" | "æ̞i" | "œi" | "u̝i" | "yi" | "æ̞y" | "œy" | "eu̝" | "iu̝" | "ey" | "iy" => (230.0, 120.0),
