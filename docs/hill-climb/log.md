@@ -2876,3 +2876,47 @@ out (the three entries on `hill-f-aspiration`). The owner chose option (a) of #2
 
 The test still fails cede054^, on both measures and all four renders. Nothing in the engine changed;
 the /v/ timing and /f/ geometry changes go through their own A/B.
+
+## Between batches: Mandarin x (ɕ̟) tongue tip 5.5 mm forward (2026-12-08, kept; Mandarin only since review)
+
+Mandarin x, and j and q, which release into it, hissed like sh: a male x's centroid was 3.5 kHz, sh's
+3.1, where Beijing speakers have x near s (Svantesson 1986, as averaged in Chang et al. 2013, "A Tale of
+Five Fricatives": s 6.0, ɕ 5.4, ʂ 3.6 kHz). Heard as a thick tongue in Chinese.
+
+- **Cause.** `ALVPAL_FRIC`'s tip target `TtX 5.85` put the narrowest section near sh's, so the cavity in
+  front of it was nearly as long.
+- **The change.** A Mandarin-only fricative `ɕ̟` (`ZH_ALVPAL_FRIC`, `TtX 6.4`) and affricate `tɕ̟`
+  releasing into it, after Finnish `l̪`; pinyin j, q, x map to them and the three `ɕ̟` entries are
+  calibrated (`chimera calibrate consonants`). `ɕ`, `ʑ`, `tɕ`, `dʑ` and `ALVPAL_STOP` are unchanged, so
+  Japanese し ち じ ぢ and Korean 시 ㅈ ㅊ ㅉ keep `TtX 5.85`. Mandarin's IPA output now reads `ɕ̟`.
+- **Judges.** None scores it: the speakers' judge has no ɕ, and the singer's and Whisper's sets render
+  none. The check is `crates/chimera/tests/mandarin_sibilants.rs`, which fails on the old target.
+
+| centroid, male / female (kHz) | before | after |
+|---|---|---|
+| s (sa1) | 6.33 / 6.66 | 6.33 / 6.66 |
+| s (si1) | 5.94 / 6.43 | 5.94 / 6.43 |
+| **x** (xia1) | 3.52 / – | 5.06 / 5.29 |
+| **x** (xi1) | – | 4.78 / 5.18 |
+| sh (sha1) | 3.08 / 2.86 | 3.08 / 2.86 |
+| sh (shi1) | 3.04 / 2.81 | 3.04 / 2.81 |
+| q (qi1, release) | 3.56 / – | 5.22 / 5.79 |
+| j (ji1, release) | 3.60 / – | 5.20 / 5.62 |
+| ch (chi1, release) | 3.33 / 3.70 | 3.33 / 3.70 |
+| z (zi1, release; for comparison) | 6.92 / 7.37 | 6.92 / 7.37 |
+| c (ci1, release; for comparison) | 7.00 / 7.41 | 7.00 / 7.41 |
+
+Each syllable is the one the test renders (`crates/chimera/tests/mandarin_sibilants.rs`); "before" is
+measured on the earlier code where it was recorded, "–" where it was not.
+
+How the numbers compare with the speakers': Svantesson measured 26.5 ms spectra with critical-band
+weighting; the test uses 40 ms linear bins from 1 to 11 kHz. So the values show the order (s above x
+above sh) and roughly where x sits, not a match to 5.4 kHz.
+
+**Japanese and Korean.** In review the first version moved them too (male し and 시 onsets 3.7 → 4.8 kHz),
+since all three shared `ɕ`. The owner asked for Mandarin only, so they stay on the old target until a native
+listener in each says otherwise; `crates/chimera/tests/mandarin_sibilants.rs` checks that only Mandarin
+uses `ɕ̟`.
+
+Not checked: a native listener, a Mandarin recognizer. sh stays below the 3.6 kHz average; Beijing
+retroflexes run low, and Russian ш ж share it.
