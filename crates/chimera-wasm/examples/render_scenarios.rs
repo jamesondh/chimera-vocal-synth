@@ -17,6 +17,30 @@ fn main() {
         std::fs::write(format!("{out_dir}/{name}.f32"), bytes).unwrap();
         println!("{name}: {} samples", out.len());
     }
+
+    // An opt-in voice feature with no existing golden. Include both sound and
+    // the corresponding four-channel motion capture in the cross-build check.
+    let mut bytes = Vec::new();
+    let h = engine_new(48000.0);
+    unsafe {
+        engine_set_gate(h, 1.0);
+        for mode in 1..=5 {
+            engine_set_throat(h, mode, 0.86, 0.0, 0.6);
+            for _ in 0..2 {
+                let p = engine_render(h, 4096);
+                for x in std::slice::from_raw_parts(p, 4096) {
+                    bytes.extend_from_slice(&x.to_le_bytes());
+                }
+            }
+            let p = engine_throat_trace(h);
+            assert!(!p.is_null());
+            for x in std::slice::from_raw_parts(p, 4 * chimera::voice::throat::THROAT_FRAMES) {
+                bytes.extend_from_slice(&x.to_le_bytes());
+            }
+        }
+        engine_free(h);
+    }
+    std::fs::write(format!("{out_dir}/throat.f32"), bytes).unwrap();
 }
 
 /// The scenario's operations through the engine ABI, one 128-frame quantum at a time.

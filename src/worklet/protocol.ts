@@ -14,10 +14,19 @@ export interface PhraseMsg {
 
 export type BodyName = "male" | "female" | "child";
 
+/** Matches engine_set_throat's mode numbers. */
+export interface Throat {
+  mode: number;
+  amount: number;
+  tuning: number;
+  coupling: number;
+}
+
 export type ToWorklet =
   | { type: "body"; body: BodyMix }
   | { type: "artic"; values: Partial<HumanArtic>; tipFree?: boolean }
   | { type: "source"; values: Partial<VoiceSource> }
+  | { type: "throat"; values: Throat }
   | { type: "gate"; level: number }
   | { type: "telemetry"; enabled: boolean }
   /** gestures planned on the main thread with times relative to "now" (the worklet adds its clock) */
@@ -40,6 +49,8 @@ export type ToWorklet =
 export interface TelemetryMessage {
   type: "telemetry";
   t: VoiceTelemetry;
+  /** 32 ms of interleaved glottal area, false folds, inlet rim and arytenoids. */
+  throat?: Float32Array;
   /** fraction of the render-quantum budget used by the engine (smoothed) */
   load: number;
   body: BodyMix;
