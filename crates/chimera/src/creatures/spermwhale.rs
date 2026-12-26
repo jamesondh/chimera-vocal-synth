@@ -246,6 +246,7 @@ pub fn def() -> CreatureDef {
         blurb: "Phonic lips snap in the nose. Each click rings between two air sacs, with wider gaps between pulses in a longer head.",
         role: "Percussive knocks, coda rhythms and accelerating buzzes",
         oversample: 2,
+        min_rate: None,
         gate_times: Some(GateTimes { attack: 0.0001, release: 0.0001 }),
         params: vec![
             ParamDef::new("bodyLength", "Body length", 8.0, MAX_BODY, 12.0).unit("m").digits(1),
