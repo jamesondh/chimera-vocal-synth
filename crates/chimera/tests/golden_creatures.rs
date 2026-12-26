@@ -11,7 +11,7 @@ use serde_json::Value;
 use std::collections::BTreeSet;
 
 // These creatures follow the TypeScript catalogue and have no golden fixtures.
-const RUST_ONLY: &[&str] = &["spermwhale"];
+const RUST_ONLY: &[&str] = &["cat", "spermwhale"];
 
 fn values(def: &chimera::creatures::CreatureDef, v: &Value) -> Vec<(usize, f64)> {
     v.as_object().unwrap().iter().map(|(k, x)| (def.param_index(k).unwrap_or_else(|| panic!("param {k}")), num(x))).collect()

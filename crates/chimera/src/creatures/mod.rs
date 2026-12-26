@@ -1,6 +1,7 @@
 //! Non-human creatures: their airways, sources, playable parameters and calls.
 pub mod alligator;
 pub mod build;
+pub mod cat;
 pub mod elephant;
 pub mod mammal;
 pub mod seal;
@@ -15,7 +16,7 @@ pub use voice::{CreatureTelemetry, CreatureVoice};
 use std::sync::LazyLock;
 
 /// Creature registry (built once; [`init`] forces it).
-pub static CREATURES: LazyLock<Vec<CreatureDef>> = LazyLock::new(|| vec![songbird::def(), seal::def(), alligator::def(), elephant::def(), spermwhale::def()]);
+pub static CREATURES: LazyLock<Vec<CreatureDef>> = LazyLock::new(|| vec![songbird::def(), seal::def(), alligator::def(), elephant::def(), cat::def(), spermwhale::def()]);
 
 pub fn creature_by_id(id: &str) -> Option<&'static CreatureDef> {
     CREATURES.iter().find(|c| c.id == id)
