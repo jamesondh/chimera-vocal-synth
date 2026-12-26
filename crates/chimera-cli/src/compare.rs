@@ -266,13 +266,21 @@ fn render_notes(notes: &[Note], body_name: &str, seconds: f64) -> Result<Render,
         tension: Some(0.55),
         ..Default::default()
     });
-    let mut vowel_t0 = Vec::with_capacity(notes.len());
+    let mut spans = Vec::new();
     let mut i = 0;
     while i < notes.len() {
         let mut j = i;
         while !notes[j].syl.phrase_end {
             j += 1;
         }
+        spans.push((i, j));
+        i = j + 1;
+    }
+    // last first, so each phrase knows where the next one's first sound is (a final consonant's
+    // hold and the folds' let-go stop short of it)
+    let mut plans = Vec::with_capacity(spans.len());
+    let mut next_sound = None;
+    for &(i, j) in spans.iter().rev() {
         let sung: Vec<SungNote> = (i..=j)
             .map(|k| SungNote {
                 midi: notes[k].midi,
@@ -291,9 +299,14 @@ fn render_notes(notes: &[Note], body_name: &str, seconds: f64) -> Result<Render,
                 bpm: 60.0,
                 t0: notes[i].start,
                 vibrato: VIBRATO_CENTS,
-                ..Default::default()
+                next_sound,
             },
         );
+        next_sound = plan.segments.first().map(|s| s.t0);
+        plans.push(plan);
+    }
+    let mut vowel_t0 = Vec::with_capacity(notes.len());
+    for (&(i, j), plan) in spans.iter().zip(plans.iter().rev()) {
         v.schedule(&plan.gestures);
         // each note sings one vowel segment, two for a diphthong that is not carried on into a
         // melisma (as plan_song builds them); CSD syllables have exactly one vowel each
@@ -314,7 +327,6 @@ fn render_notes(notes: &[Note], body_name: &str, seconds: f64) -> Result<Render,
         if vowels.next().is_some() {
             return Err("plan has more vowels than notes".into());
         }
-        i = j + 1;
     }
     let mut out = vec![0f32; js_round(FS * seconds) as usize];
     for block in out.chunks_mut(128) {
@@ -1295,6 +1307,25 @@ mod tests {
             phrase_start: true,
             prev_end: f64::NEG_INFINITY,
         }
+    }
+
+    #[test]
+    fn separate_csd_phrases_leave_the_next_vowel_clear() {
+        let mut la = held_note(60.0, 0.3, 0.45);
+        la.syl.onset.push(Segment::new("l"));
+        la.syl.nucleus = Segment::new("a");
+        let mut ee = held_note(67.0, 0.54, 1.14);
+        ee.syl.nucleus = Segment::new("i");
+        ee.prev_end = la.end;
+        let onset = |notes: &[Note]| {
+            let sound = render_notes(notes, "male", 1.4).unwrap();
+            let start = (0.54 * FS) as usize;
+            let window = &sound.out[start..start + (0.01 * FS) as usize];
+            10.0 * (window.iter().map(|x| (*x as f64).powi(2)).sum::<f64>() / window.len() as f64).log10()
+        };
+        let alone = onset(std::slice::from_ref(&ee));
+        let after = onset(&[la, ee]);
+        assert!((after - alone).abs() < 3.0, "ee starts at {after} dBFS vs {alone} alone");
     }
 
     /// 2 s of harmonics `amps` on `midi`, pitch modulated by `vib(t)` cents
