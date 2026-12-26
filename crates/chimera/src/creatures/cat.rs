@@ -368,8 +368,9 @@ mod tests {
         // F3 5105 Hz; with the jaw open (flared) F1 is 1305 Hz. Only F1 is compared open: their
         // flare is a shortened-tube approximation, and F1 is what carries the "au".
         let (closed, open) = (formants(0.0), formants(1.0));
+        assert_eq!(closed.len(), 3, "narrowed: F1-F3 all found, got {closed:?}");
         for (got, want) in closed.iter().zip([602.0, 2675.0, 5105.0]) {
-            assert!((got / want - 1.0).abs() < 0.06, "narrowed: {closed:?}, model 602/2675/5105 Hz");
+            assert!((got / want - 1.0).abs() < 0.05, "narrowed: {closed:?}, model 602/2675/5105 Hz");
         }
         assert!((open[0] / 1305.0 - 1.0).abs() < 0.03, "open F1 {:.0} Hz, model 1305", open[0]);
         let mid = formants(0.5)[0];

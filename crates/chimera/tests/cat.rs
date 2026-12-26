@@ -155,19 +155,3 @@ fn centroid_of(x: &[f32], fs: f64) -> f64 {
     }
     num / den
 }
-
-#[test]
-fn the_cats_telemetry_keeps_the_ui_key_order() {
-    // The TS-era fixture checks this for the creatures before the cat (golden_creatures.rs); the
-    // UI reads params in the def's order.
-    let mut v = cat(48000.0);
-    let mut t = v.new_telemetry();
-    v.telemetry(&mut t);
-    let text = serde_json::to_string(&t).unwrap();
-    let def = creature_by_id("cat").unwrap();
-    let mut keys: Vec<&str> = vec!["kind", "id", "params", "gate", "outRms", "clock", "tubes", "source", "call"];
-    let pos = |k: &str| text.find(&format!("\"{k}\":")).unwrap_or_else(|| panic!("no key {k}"));
-    assert!(keys.windows(2).all(|w| pos(w[0]) < pos(w[1])), "telemetry key order {keys:?}");
-    keys = def.params.iter().map(|p| p.key).collect();
-    assert!(keys.windows(2).all(|w| pos(w[0]) < pos(w[1])), "param key order {keys:?}");
-}

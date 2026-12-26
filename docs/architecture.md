@@ -61,9 +61,9 @@ branching (nasal tract, sinuses, piriform fossae, two bronchi, vocal sacs, OEC).
   aware), plus an obstacle source at the lower incisors when a jet reaches them (sibilants).
   Aspiration is the same mechanism at the glottis.
 * Closure: branch area < ε ⇒ U = 0 (no leakage); node volumes floored for compliance.
-* Internal rate 96 kHz (adult human), 192 kHz (small birds/cats), 48 kHz allowed for
-  huge tracts; N chosen per anatomy so Δ ≥ c·T/0.95. Polyphase half-band decimation to
-  the output rate.
+* Internal rate 96 kHz (adult human; the cat too, never under 64 kHz for its 2 cm pharynx),
+  192 kHz (small birds), 48 kHz allowed for huge tracts; N chosen per anatomy so
+  Δ ≥ c·T/0.95. Polyphase half-band decimation to the output rate.
 * Cross-check: a frequency-domain chain-matrix model with the same loss terms computes
   H(f) for analysis, UI formant display, and as a test oracle for the FDTD.
 
