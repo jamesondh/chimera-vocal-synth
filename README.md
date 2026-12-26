@@ -43,7 +43,8 @@ for tests and the `chimera` CLI.
   end ([docs/language-front-ends.md](docs/language-front-ends.md)). Spanish supports neutral Latin
   American, Rioplatense and Castilian presets.
 - **Beatbox**: pads and a step sequencer, every drum an articulatory gesture.
-- **Bestiary**: songbird (two-voice syrinx), seal, alligator and elephant.
+- **Bestiary**: songbird (two-voice syrinx), seal, alligator, elephant and sperm whale
+  (seven Dominica codas, a creak and echolocation clicks).
 - **Duet** (`?show=<id>`): two 3D heads replay a pre-rendered song.
 
 Male, female and child bodies blend continuously. Everything on screen animates from live

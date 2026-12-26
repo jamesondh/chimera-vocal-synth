@@ -9,7 +9,7 @@ ambitious. Sophisticated throat, lips, tongue modeling. Different animals: human
 etc. Tonal and percussive (beatboxing). Beautiful visuals/diagrams, dynamic animations based on
 params."
 
-**Not built (yet):** the design's wider bestiary (only songbird, seal, alligator and elephant
+**Not built (yet):** the design's wider bestiary (only songbird, seal, alligator, elephant and sperm whale
 exist), the two-mass vocal folds, an IPA chart mode, the app-side EQ/reverb/limiter chain and
 in-app WAV export (the CLI renders WAVs; the app has a close-mic chain in WebAudio). Treat the
 code as the truth where this file disagrees.
@@ -194,6 +194,19 @@ and the commit history actually cite, and says where they cite nothing.
   VocalTractLab code or data is used.
 - **Songbird syrinx** (`sources/syrinx.rs`): the labial oscillator is what the code calls the
   Gardner–Mindlin normal form. The repo doesn't record which paper it came from.
+- **Sperm whale** clicks (`creatures/spermwhale.rs`) follow the [bent-horn model](https://www.frontiersin.org/journals/marine-science/articles/10.3389/fmars.2023.1264783/full)
+  with a separate waveguide for the oil-filled head. [Gordon (1991)](https://doi.org/10.1111/j.1469-7998.1991.tb04807.x)
+  relates body length to pulse spacing within a click. Each leg of the waveguide takes half
+  that interval.
+
+  For the spacing **between clicks**, the seven codas use
+  [`DominicaCodas.csv`](https://github.com/Project-CETI/sw-combinatoriality/blob/main/data/DominicaCodas.csv)
+  (8,719 codas), accompanying Sharma, Gero, Payne, Gruber, Rus, Torralba & Andreas,
+  [*Contextual and combinatorial structure in sperm whale vocalisations*](https://doi.org/10.1038/s41467-024-47221-8),
+  *Nature Communications* (2024). For each `CodaType`, we take the median of each of its
+  `nClicks − 1` interval columns (`ICI1`, `ICI2`, …) and round to the nearest millisecond.
+  For example, the 178 codas of type `8i` give gaps of 42, 48, 50, 49,
+  48, 49 and 59 ms, or 345 ms from the first click to the eighth.
 - **Voice-source defaults**, from the tuning log ([hill-climb/log.md](hill-climb/log.md)): the
   posterior glottal chink that stays open through closure follows Södersten & Lindestad (1990)
   (experiment 3); the 6 Hz default vibrato rate follows Prame (1994) (experiment 9). The log
