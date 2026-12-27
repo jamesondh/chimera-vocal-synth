@@ -24,10 +24,12 @@ export const SONG_LANG: Readonly<Record<string, SongLang>> = {
   "Ночной ветер": "ru",
   "さくら さくら": "ja",
   "送别": "zh",
+  "الخيل والليل": "ar",
 };
 
-/** the languages EN/TR/ES/FI chooses between (a Lang added to the engine must be added here too) */
-const LATIN: Record<Lang, true> = { en: true, tr: true, es: true, fi: true };
+/** the languages EN/TR/ES/FI/AR chooses between (a Lang added to the engine must be added here too;
+ * AR reads Arabic script whatever is chosen, and picking the Arabic song lights it) */
+const LATIN: Record<Lang, true> = { en: true, tr: true, es: true, fi: true, ar: true };
 
 /** whether a song's language is one EN/TR/ES/FI chooses (picking the song sets it) */
 export const isLatin = (l: SongLang | undefined): l is Lang => l !== undefined && Object.hasOwn(LATIN, l);
@@ -137,6 +139,7 @@ const LANG_NAMES: Record<SongLang, string> = {
   ja: "Japanese",
   ko: "Korean",
   ru: "Russian",
+  ar: "Arabic",
 };
 
 /** The Tune menu: the moods, then the songs under their language's heading. */
