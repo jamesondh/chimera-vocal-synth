@@ -276,8 +276,7 @@ fn speech_open_ended_notes_and_obstruent_endings_plan_as_before() {
 #[test]
 fn a_held_final_consonant_is_out_of_the_next_phrases_way() {
     // "a-men, ee": the [n] ended 30 ms before the next phrase and was held 60 ms, so "ee" began
-    // with the port open and the tongue tip still up (upstream review of #212). The hold is now
-    // no longer than the next phrase leaves it: over 50 ms before that phrase's first sound.
+    // with the port open and the tongue tip still up (upstream review of #212).
     let song = |coda: &str, gap: f64, onset: Vec<Segment>| {
         let notes = [
             SungNote { midi: 64.0, beats: 1.0, syl: Syllable { onset: vec![], ..syl("l", "ɑ", &[]) } },
@@ -294,30 +293,44 @@ fn a_held_final_consonant_is_out_of_the_next_phrases_way() {
         let last = labelled(p, coda).iter().chain(&labelled(p, "velum")).filter(|g| g.t0 < end).map(|g| g.t1).fold(f64::MIN, f64::max);
         (end, next, last)
     };
-    for coda in ["n", "m", "l"] {
+    for coda in ["m", "n", "ŋ", "l", "ɹ", "j", "w"] {
         // a sixth of a beat: the consonant ends 30 ms before the next phrase, so it is not held
         let (end, next, last) = held(&song(coda, 0.1666, vec![]), coda);
         assert!(next - end < 0.05, "[{coda}]: the phrases are {} s apart", next - end);
         assert!(last <= end + 1e-9, "[{coda}] is not held into the next phrase: {last} against {end}");
-        // in between, the hold grows with the gap and stays 50 ms clear of the next sound
-        let mut before = f64::MIN;
-        for step in 0..20 {
-            let (end, next, last) = held(&song(coda, 0.17 + 0.02 * step as f64, vec![]), coda);
-            assert!(last <= next - 0.05 + 1e-9 || last <= end + 1e-9, "[{coda}] lets go 50 ms before the next sound: {last} against {next}");
-            // (a consonant squeezed under 30 ms lets go a little later than it ends: 10 ms of slack)
-            assert!(last - end >= before - 0.01 && last - end - before.max(0.0) < 0.03, "[{coda}]: the hold has no step: {} after {before}", last - end);
-            before = last - end;
-        }
-        // An internal comma leaves at most 120 ms, all needed for the lateral to settle.
-        if coda == "l" {
-            assert!(before <= 1e-9);
-        } else {
-            assert!(before > 0.03, "[{coda}] is held when the next phrase leaves it room: {before}");
-        }
+        // Even the longest comma leaves only 120 ms, needed for motion after release.
+        let (end, next, last) = held(&song(coda, 1.0, vec![]), coda);
+        assert!((next - end - 0.12).abs() < 1e-9 && last <= end + 1e-9, "[{coda}] held across a comma");
         // the next phrase's own consonant starts before its beat and counts as its first sound
         let (end, next, last) = held(&song(coda, 0.5, vec![Segment { dur: Some(0.06), ..Segment::new("m") }]), coda);
         assert!(next > end && next - end < 0.05, "[{coda}]: the next consonant starts {} s after it", next - end);
         assert!(last <= end + 1e-9, "[{coda}] is not held into the next consonant: {last} against {next}");
+    }
+}
+
+#[test]
+fn a_hold_across_a_rest_fits_every_release_ramp_and_grows_to_the_free_ending() {
+    for coda in ["m", "n", "ŋ", "l", "ɹ", "j", "w"] {
+        let note = [SungNote { midi: 60.0, beats: 1.0, syl: syl("b", "a", &[coda]) }];
+        let releases = |next| {
+            plan_song(&note, &opts(100.0, 0.3, next)).gestures.into_iter()
+                .filter(|g| g.label_str() == coda || g.label_str() == "velum")
+                .map(|g| g.end()).collect::<Vec<_>>()
+        };
+        let free = releases(None);
+        let unheld = releases(Some(0.9));
+        assert!(!free.is_empty() && free.iter().zip(&unheld).all(|(a, b)| a - b > 0.05));
+        let mut previous = unheld.clone();
+        for ms in (0..=250).step_by(2) {
+            let next = 0.9 + ms as f64 / 1000.0;
+            let ends = releases(Some(next));
+            for (i, &end) in ends.iter().enumerate() {
+                assert!(end <= unheld[i] + 1e-9 || end + 0.12 <= next + 1e-9, "[{coda}] release ends at {end} before {next}");
+                assert!((previous[i] - 1e-9..=previous[i] + 0.003).contains(&end), "[{coda}] release jumps at {ms} ms");
+            }
+            previous = ends;
+        }
+        assert_eq!(previous, free, "[{coda}] stays held with room to release");
     }
 }
 
@@ -435,7 +448,7 @@ fn the_hold_counts_from_the_planned_end_not_the_score() {
     let (n_end, next) = (p.segments[ee - 1].t1, p.segments[ee].t0);
     assert_eq!(p.segments[ee - 1].ipa, "n");
     let hold = labelled(&p, "n").iter().chain(&labelled(&p, "velum")).filter(|g| g.t0 < n_end).map(|g| g.t1).fold(f64::MIN, f64::max);
-    assert!(hold <= next - 0.05 + 1e-9 || hold <= n_end + 1e-9, "the hold lets go 50 ms before \"ee\": {hold:.3} against {next:.3}");
+    assert!(hold <= n_end + 1e-9, "the [n] isn't held before \"ee\": {hold:.3} against {next:.3}");
     let [at_next] = velum_at(&[&p], &[next])[..] else { unreachable!() };
     assert!(at_next < 0.05, "the port is shut as \"ee\" starts: {at_next:.2}");
 }
@@ -474,7 +487,7 @@ fn plan_phrases_bounds_a_sung_hold_by_the_next_phrase() {
     let n = p.segments.iter().position(|s| s.ipa == "n").unwrap();
     let (n_end, next) = (p.segments[n].t1, p.segments[n + 1].t0);
     let hold = labelled(&p, "n").iter().chain(&labelled(&p, "velum")).filter(|g| g.t0 < n_end).map(|g| g.t1).fold(f64::MIN, f64::max);
-    assert!(hold <= next - 0.05 + 1e-9, "the hold lets go 50 ms before the next phrase: {hold:.3} against {next:.3}");
+    assert!(hold <= n_end + 1e-9, "the [n] isn't held with no pause: {hold:.3} against {next:.3}");
     assert!(labelled(&p, EXHALE_LABEL)[0].end() <= next + 1e-9);
     assert!(labelled(&p, EXHALE_LABEL)[0].ramp_in == 0.03, "no room for the let-go either");
 }

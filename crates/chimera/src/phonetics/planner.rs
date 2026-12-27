@@ -61,11 +61,28 @@ const LET_GO_SHARE: f64 = 2.0 / 3.0;
 const EXHALE_END: f64 = 0.1;
 const EXHALE_CLOSE: f64 = 0.06;
 const LET_GO_ROOM_AFTER: f64 = EXHALE_END + EXHALE_CLOSE;
-/// A final sonorant consonant's hold lets go this long before the next phrase's first sound.
-const HOLD_CLEAR: f64 = 0.05;
-// After /l/ the lateral opening is still 0.25 at 50 ms. Allow the tongue to
-// settle to its unheld value (~0.015 at 120 ms in "bell, ee").
-const LATERAL_CLEAR: f64 = 0.12;
+// After the last release ramp and speed override, let the articulators settle.
+// At 9 Hz (tongue curl), a critically damped step has under 1% left after 120 ms.
+const CODA_SETTLE: f64 = 0.12;
+const NASAL_SEAL_LEAD: f64 = 0.02;
+
+/// Keep the mouth in place until the folds part, or as long as the next sound allows.
+/// Scale all extensions together. The nasal port normally starts closing 20 ms early,
+/// so it has further to go than the oral gestures to last through the same hold.
+fn hold_sung_coda(coda: &mut [Gesture], next_sound: Option<f64>) {
+    let extension = |g: &Gesture| if g.targets.has(ArticKey::Velum) { LET_GO_OPEN_AT + NASAL_SEAL_LEAD } else { LET_GO_OPEN_AT };
+    let mut share = 1.0_f64;
+    if let Some(at) = next_sound {
+        for g in coda.iter() {
+            // Gesture::end includes both the ramp and any release_hold. Never
+            // shorten the unheld consonant, even if it already fills the gap.
+            share = share.min(((at - CODA_SETTLE - g.end()) / extension(g)).max(0.0));
+        }
+    }
+    for g in coda {
+        g.t1 += share * extension(g);
+    }
+}
 
 /// when a sung phrase's breath reaches full drive, after the plan start (its first segment starts at 0.06)
 const BREATH_SUNG_AT: f64 = 0.06;
@@ -304,7 +321,7 @@ pub struct PlanOptions {
     /// Plan time of the next phrase's first sound, for a sung phrase that another follows
     /// (`plan_song`; `plan_phrases` sets it from the pause). Measured from this phrase's planned
     /// end, which minimum segment durations can push past the score's: the final sonorant
-    /// consonant's hold lets go at least `HOLD_CLEAR` before it, and the folds let go only with
+    /// consonant's hold leaves room for the release ramps and motion, and the folds let go only with
     /// `LET_GO_ROOM_AFTER` to spare. Unset: nothing follows, the hold and the let-go are in full.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next_sound: Option<f64>,
@@ -608,19 +625,7 @@ pub fn plan_timed<'a>(input: impl Iterator<Item = TimedSegment<'a>>, o: &PlanOpt
         let Some(def) = s.def.as_ref() else { continue };
         let next_vowel = i < segs.len() - 1 && segs[i + 1].vowel.is_some();
         let prev_seg = if i > 0 { Some(&segs[i - 1]) } else { None };
-        // The end of a sung phrase on a sonorant consonant: the mouth keeps the consonant's shape
-        // (and a nasal its open port) until the folds have let go of the note. Released at the
-        // consonant's end, with the voice still sounding, the mouth opened into a short vowel
-        // ("a-men-uh", "bell-uh"). A final vowel's shape already lasts through the release.
-        // Before another phrase the hold lets go at least `HOLD_CLEAR` before that phrase's first sound
-        // (`PlanOptions::next_sound`), counted from this consonant's planned end, not the score's
-        // (minimum durations can push it later): held for its full time it ran into the next sound, whose
-        // start was nasal after an [n] and had the tongue still at the consonant's place. A tap is
-        // one quick contact and a trill is driven strike by strike: neither is held (a held tap
-        // was a stop, with a click when it let go late).
-        let held_to_the_end = i + 1 == segs.len() && o.sung == Some(true) && o.open_end != Some(true) && matches!(def.manner, Manner::Nasal | Manner::Approximant | Manner::Lateral);
-        let clearance = if def.manner == Manner::Lateral { LATERAL_CLEAR } else { HOLD_CLEAR };
-        let final_hold = if held_to_the_end { js_min(LET_GO_OPEN_AT, js_max(0.0, o.next_sound.map_or(LET_GO_OPEN_AT, |at| at - clearance - t1))) } else { 0.0 };
+        let oral_start = gestures.len();
         let mut add_oral = |tg: &ArticPatch, a: f64, b: f64, speed: f64, label: &str| oral_gestures_into(def, tg, a, b, speed, label, gestures);
         match def.manner {
             // a stop that closes behind another stop's closure, its articulator already placed by
@@ -631,7 +636,7 @@ pub fn plan_timed<'a>(input: impl Iterator<Item = TimedSegment<'a>>, o: &PlanOpt
             // its ~20 ms early release), so a short sung stop isn't pushed past its own end.
             Manner::Stop if pre_placed_behind_closure(&segs, i) => add_oral(&def.targets, t0 + js_min(PLACED_CLOSURE_DELAY, js_max(0.0, dur - 0.03)), t1, 1.55, def.ipa),
             Manner::Stop => add_oral(&def.targets, t0 + js_min(stop_closure_delay(def.place, prev_seg), js_max(0.0, dur - 0.03)), t1, 1.55, def.ipa),
-            Manner::Nasal => add_oral(&def.targets, t0 + js_min(nasal_closure_delay(def.place), js_max(0.0, dur - 0.03)), t1 + final_hold, 1.55, def.ipa),
+            Manner::Nasal => add_oral(&def.targets, t0 + js_min(nasal_closure_delay(def.place), js_max(0.0, dur - 0.03)), t1, 1.55, def.ipa),
             Manner::Tap => add_oral(&def.targets, t0, t1, 2.8, def.ipa),
             Manner::Trill => {
                 // driven trill: the articulator strikes the place and is pulled back between
@@ -662,7 +667,7 @@ pub fn plan_timed<'a>(input: impl Iterator<Item = TimedSegment<'a>>, o: &PlanOpt
                     oral_gestures_into(&rel, &rel.targets, js_max(t0, split - 0.015), t1, 1.4, def.ipa, gestures);
                 }
             }
-            Manner::Fricative | Manner::Approximant | Manner::Lateral => add_oral(&def.targets, t0, t1 + final_hold, 1.3, def.ipa),
+            Manner::Fricative | Manner::Approximant | Manner::Lateral => add_oral(&def.targets, t0, t1, 1.3, def.ipa),
             Manner::Glottal | Manner::Vowel => {}
         }
         // /l/ keeps its side channel open after its segment ends. An alveolar stop closes
@@ -679,10 +684,13 @@ pub fn plan_timed<'a>(input: impl Iterator<Item = TimedSegment<'a>>, o: &PlanOpt
         // experiments 25 and 26).
         if def.nasal == Some(true) {
             let before_voiced_stop = segs.get(i + 1).and_then(|n| n.def.as_ref()).is_some_and(|d| d.manner == Manner::Stop && d.voicing == Voicing::Voiced);
-            // (a final nasal's port stays open through its hold; with less than the full hold it
-            // seals earlier in proportion, down to the usual seal with none)
-            let seal = if before_voiced_stop { t1 - 0.005 } else { t1 - 0.02 + final_hold * (LET_GO_OPEN_AT + 0.02) / LET_GO_OPEN_AT };
+            let seal = if before_voiced_stop { t1 - 0.005 } else { t1 - NASAL_SEAL_LEAD };
             gestures.push(Gesture::new(t0 - 0.02, seal, 0.05, 0.03, 4.0, one(ArticKey::Velum, 0.45)).label("velum"));
+        }
+        // Opening a sung final consonant while the voice still sounds adds a vowel
+        // ("a-men-uh"). A tap or trill needs its brief contacts and mustn't be held.
+        if i + 1 == segs.len() && o.sung == Some(true) && o.open_end != Some(true) && matches!(def.manner, Manner::Nasal | Manner::Approximant | Manner::Lateral) {
+            hold_sung_coda(&mut gestures[oral_start..], o.next_sound);
         }
         // phonation
         let k2 = 1.0; // abduction is body-scaled in the voice
