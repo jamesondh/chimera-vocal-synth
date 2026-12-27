@@ -635,3 +635,68 @@ fn the_dictionaries_and_their_notices_are_built_into_the_binary() {
     assert!(licenses.contains("Carnegie Mellon University"), "{licenses}");
     assert!(licenses.contains("(c) 2016 mozillazg") && licenses.contains("(c) 2017 mozillazg"), "{licenses}");
 }
+
+#[test]
+fn sung_releases_clear_the_next_vowel() {
+    let (input, stem, track) = (tmp("release.json"), tmp("release-notes"), tmp("release-artic.json"));
+    let render = |mut song: serde_json::Value, notes: serde_json::Value| {
+        song["bpm"] = 100.into();
+        song["t0"] = 0.3.into();
+        song["notes"] = notes;
+        std::fs::write(&input, song.to_string()).unwrap();
+        chimera(&["render", "notes", &input, &stem, "male", "--artic", &track]);
+        std::fs::read(format!("{stem}.wav")).unwrap()
+    };
+    // 10 ms RMS in the 48 kHz mono PCM output. A rest splits the two plan_song calls.
+    let level = |wav: &[u8], ms: usize| {
+        let start = 44 + ms * 96;
+        let power = wav[start..start + 960].chunks_exact(2)
+            .map(|b| (i16::from_le_bytes([b[0], b[1]]) as f64 / 32768.0).powi(2)).sum::<f64>();
+        10.0 * (power / 480.0).log10()
+    };
+    // Male --artic on main (40a9bf0), at /i/ after a comma and after a 60 ms
+    // rest. Check the moving articulators, including the port for all three nasals.
+    use serde_json::json;
+    for (coda, words, key, expected) in [
+        ("m", json!({"lyrics":"ham, ee"}), "lipAp", [0.9884, 0.9874]),
+        ("n", json!({"lyrics":"men, ee"}), "ttY", [7.1200, 7.1320]),
+        ("ŋ", json!({"lyrics":"sing, ee"}), "tbY", [7.6198, 7.6212]),
+        ("l", json!({"lyrics":"bell, ee"}), "lateral", [0.0148, 0.0237]),
+        ("ɹ", json!({"lyrics":"bar, ee"}), "ttCurl", [0.0156, 0.0204]),
+        ("j", json!({"lang":"tr", "lyrics":"ay, i"}), "tbX", [3.5908, 3.5994]),
+        ("w", json!({"syllables":[
+            {"text":"a","onset":[],"nucleus":{"ipa":"a"},"coda":[{"ipa":"w"}],"wordEnd":true,"phraseEnd":true},
+            {"text":"i","onset":[],"nucleus":{"ipa":"i"},"coda":[],"wordEnd":true,"phraseEnd":true}
+        ]}), "lipAp", [0.9914, 0.9946]),
+    ] {
+        for (frame, notes, want) in [(90, json!([[60,1],[67,1]]), expected[0]), (96, json!([[60,1],[0,0.1],[67,1]]), expected[1])] {
+            let wav = render(words.clone(), notes);
+            let j: serde_json::Value = serde_json::from_slice(&std::fs::read(&track).unwrap()).unwrap();
+            let check = |key: &str, want: f64| {
+                let k = j["keys"].as_array().unwrap().iter().position(|v| v == key).unwrap();
+                let got = j["frames"][frame][k].as_f64().unwrap();
+                assert!((got - want).abs() < 0.005, "[{coda}] {key} at frame {frame}: {got} vs {want}");
+            };
+            check(key, want);
+            if matches!(coda, "m" | "n" | "ŋ") {
+                check("velum", if frame == 90 { -0.1486 } else { -0.1476 });
+            }
+            if coda == "l" {
+                check("ttY", if frame == 90 { 7.0990 } else { 7.1041 });
+            }
+            if coda == "j" && frame == 90 {
+                let onset = level(&wav, 900);
+                assert!((onset + 16.28).abs() < 2.0, "ay, i: /i/ starts at {onset} dBFS");
+            }
+        }
+    }
+
+    let pair = |rest: f64| render(json!({"lyrics":"la, ee"}), json!([[60,0.25],[0,rest],[67,1]]));
+    let onset = level(&pair(0.15), 540);
+    // Alone, "ee" starts at -17.5 dBFS. The previous exhale suppressed it to -40.
+    assert!((onset + 17.5).abs() < 3.0, "ee starts at {onset} dBFS");
+    for rest in [0.125, 0.115 / 0.6, 0.175 / 0.6] {
+        let jump = level(&pair(rest - 0.0002), 400) - level(&pair(rest + 0.0002), 400);
+        assert!(jump.abs() < 1.0, "{rest} beat rest changes la by {jump} dB");
+    }
+}
