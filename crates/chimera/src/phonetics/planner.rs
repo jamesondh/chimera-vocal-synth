@@ -20,6 +20,23 @@ use std::sync::OnceLock;
 
 /// label of the end-of-breath-group abduction (a live note can drop it when the next one starts)
 pub const EXHALE_LABEL: &str = "exhale";
+
+// Leave room for the whole closing ramp. A full-strength opening that shuts
+// in a fraction of a millisecond still cuts a hole in the preceding vowel.
+pub(super) fn fit_exhale(g: &mut Gesture, at: f64) -> bool {
+    if g.end() <= at {
+        return true;
+    }
+    if g.t0 >= at {
+        return false;
+    }
+    let close = js_min(g.ramp_out, at - g.t0);
+    g.strength *= close / g.ramp_out;
+    g.t1 = at - close;
+    g.ramp_out = close;
+    true
+}
+
 /// The end of a sung phrase on a vowel or sonorant (s): the folds are fully apart this long after
 /// the last segment's end, having parted over `LET_GO_OPENING` before that; the breath stays on
 /// for `LET_GO_BREATH` after the end. Trained singers' notes fall from -3 to -20 dB in about 50 ms
@@ -31,11 +48,24 @@ const LET_GO_BREATH: f64 = 0.015;
 /// gesture's glottal opening in full from a weight of 2, which a strength of 6 reaches at a third
 /// of its activation, about 39 % of the way along the cosine ramp's time)
 const LET_GO_STRENGTH: f64 = 2.0;
-/// The shortest final note (its vowel and the sonorants that close it, s) the folds let go of
-/// this way. The opening starts `LET_GO_OPENING - LET_GO_OPEN_AT` (90 ms) before
-/// the phrase's end; on a shorter note it would start before the note has sounded and the whole
-/// note comes out quiet and breathy. Under twice that lead the phrase ends as it did before.
-const LET_GO_ROOM: f64 = 2.0 * (LET_GO_OPENING - LET_GO_OPEN_AT);
+/// How far before the phrase's end the opening starts: `LET_GO_OPENING - LET_GO_OPEN_AT` (90 ms),
+/// and on a short final note (its vowel and the sonorants that close it) no more than
+/// `LET_GO_SHARE` of the note. With the full lead a short note would be opened before it has
+/// sounded and come out quiet and breathy; bounded, it keeps its tone and the folds part faster,
+/// still fully apart `LET_GO_OPEN_AT` after the end. Two thirds: a 75 ms note stays within 3 dB
+/// of the note before it, and a 105 ms one ends within 2 dB of the full lead's ending.
+const LET_GO_LEAD: f64 = LET_GO_OPENING - LET_GO_OPEN_AT;
+const LET_GO_SHARE: f64 = 2.0 / 3.0;
+// The folds stay apart until 100 ms past the end, then close over 60 ms.
+// Once that entire gesture fits, ease from the quick to the sung release over one ramp.
+const EXHALE_END: f64 = 0.1;
+const EXHALE_CLOSE: f64 = 0.06;
+const LET_GO_ROOM_AFTER: f64 = EXHALE_END + EXHALE_CLOSE;
+/// A final sonorant consonant's hold lets go this long before the next phrase's first sound.
+const HOLD_CLEAR: f64 = 0.05;
+// After /l/ the lateral opening is still 0.25 at 50 ms. Allow the tongue to
+// settle to its unheld value (~0.015 at 120 ms in "bell, ee").
+const LATERAL_CLEAR: f64 = 0.12;
 
 /// when a sung phrase's breath reaches full drive, after the plan start (its first segment starts at 0.06)
 const BREATH_SUNG_AT: f64 = 0.06;
@@ -266,6 +296,18 @@ pub struct PlanOptions {
     /// fit short notes. Speech and live notes leave it unset.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sung: Option<bool>,
+    /// A sung phrase's last scored note: how long it sounds before the phrase's end, from its
+    /// vowel's start (`plan_song`). The folds' opening leads the end by a share of this at most.
+    /// Unset: found from the segments, where two notes on one pitch can't be told apart.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_note: Option<f64>,
+    /// Plan time of the next phrase's first sound, for a sung phrase that another follows
+    /// (`plan_song`; `plan_phrases` sets it from the pause). Measured from this phrase's planned
+    /// end, which minimum segment durations can push past the score's: the final sonorant
+    /// consonant's hold lets go at least `HOLD_CLEAR` before it, and the folds let go only with
+    /// `LET_GO_ROOM_AFTER` to spare. Unset: nothing follows, the hold and the let-go are in full.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_sound: Option<f64>,
     /// English speech or plain IPA Speak input: contextual aspiration and weak-vowel timing.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub english_speech: bool,
@@ -566,6 +608,19 @@ pub fn plan_timed<'a>(input: impl Iterator<Item = TimedSegment<'a>>, o: &PlanOpt
         let Some(def) = s.def.as_ref() else { continue };
         let next_vowel = i < segs.len() - 1 && segs[i + 1].vowel.is_some();
         let prev_seg = if i > 0 { Some(&segs[i - 1]) } else { None };
+        // The end of a sung phrase on a sonorant consonant: the mouth keeps the consonant's shape
+        // (and a nasal its open port) until the folds have let go of the note. Released at the
+        // consonant's end, with the voice still sounding, the mouth opened into a short vowel
+        // ("a-men-uh", "bell-uh"). A final vowel's shape already lasts through the release.
+        // Before another phrase the hold lets go at least `HOLD_CLEAR` before that phrase's first sound
+        // (`PlanOptions::next_sound`), counted from this consonant's planned end, not the score's
+        // (minimum durations can push it later): held for its full time it ran into the next sound, whose
+        // start was nasal after an [n] and had the tongue still at the consonant's place. A tap is
+        // one quick contact and a trill is driven strike by strike: neither is held (a held tap
+        // was a stop, with a click when it let go late).
+        let held_to_the_end = i + 1 == segs.len() && o.sung == Some(true) && o.open_end != Some(true) && matches!(def.manner, Manner::Nasal | Manner::Approximant | Manner::Lateral);
+        let clearance = if def.manner == Manner::Lateral { LATERAL_CLEAR } else { HOLD_CLEAR };
+        let final_hold = if held_to_the_end { js_min(LET_GO_OPEN_AT, js_max(0.0, o.next_sound.map_or(LET_GO_OPEN_AT, |at| at - clearance - t1))) } else { 0.0 };
         let mut add_oral = |tg: &ArticPatch, a: f64, b: f64, speed: f64, label: &str| oral_gestures_into(def, tg, a, b, speed, label, gestures);
         match def.manner {
             // a stop that closes behind another stop's closure, its articulator already placed by
@@ -576,7 +631,7 @@ pub fn plan_timed<'a>(input: impl Iterator<Item = TimedSegment<'a>>, o: &PlanOpt
             // its ~20 ms early release), so a short sung stop isn't pushed past its own end.
             Manner::Stop if pre_placed_behind_closure(&segs, i) => add_oral(&def.targets, t0 + js_min(PLACED_CLOSURE_DELAY, js_max(0.0, dur - 0.03)), t1, 1.55, def.ipa),
             Manner::Stop => add_oral(&def.targets, t0 + js_min(stop_closure_delay(def.place, prev_seg), js_max(0.0, dur - 0.03)), t1, 1.55, def.ipa),
-            Manner::Nasal => add_oral(&def.targets, t0 + js_min(nasal_closure_delay(def.place), js_max(0.0, dur - 0.03)), t1, 1.55, def.ipa),
+            Manner::Nasal => add_oral(&def.targets, t0 + js_min(nasal_closure_delay(def.place), js_max(0.0, dur - 0.03)), t1 + final_hold, 1.55, def.ipa),
             Manner::Tap => add_oral(&def.targets, t0, t1, 2.8, def.ipa),
             Manner::Trill => {
                 // driven trill: the articulator strikes the place and is pulled back between
@@ -607,7 +662,7 @@ pub fn plan_timed<'a>(input: impl Iterator<Item = TimedSegment<'a>>, o: &PlanOpt
                     oral_gestures_into(&rel, &rel.targets, js_max(t0, split - 0.015), t1, 1.4, def.ipa, gestures);
                 }
             }
-            Manner::Fricative | Manner::Approximant | Manner::Lateral => add_oral(&def.targets, t0, t1, 1.3, def.ipa),
+            Manner::Fricative | Manner::Approximant | Manner::Lateral => add_oral(&def.targets, t0, t1 + final_hold, 1.3, def.ipa),
             Manner::Glottal | Manner::Vowel => {}
         }
         // /l/ keeps its side channel open after its segment ends. An alveolar stop closes
@@ -624,7 +679,9 @@ pub fn plan_timed<'a>(input: impl Iterator<Item = TimedSegment<'a>>, o: &PlanOpt
         // experiments 25 and 26).
         if def.nasal == Some(true) {
             let before_voiced_stop = segs.get(i + 1).and_then(|n| n.def.as_ref()).is_some_and(|d| d.manner == Manner::Stop && d.voicing == Voicing::Voiced);
-            let seal = if before_voiced_stop { t1 - 0.005 } else { t1 - 0.02 };
+            // (a final nasal's port stays open through its hold; with less than the full hold it
+            // seals earlier in proportion, down to the usual seal with none)
+            let seal = if before_voiced_stop { t1 - 0.005 } else { t1 - 0.02 + final_hold * (LET_GO_OPEN_AT + 0.02) / LET_GO_OPEN_AT };
             gestures.push(Gesture::new(t0 - 0.02, seal, 0.05, 0.03, 4.0, one(ArticKey::Velum, 0.45)).label("velum"));
         }
         // phonation
@@ -743,11 +800,21 @@ pub fn plan_timed<'a>(input: impl Iterator<Item = TimedSegment<'a>>, o: &PlanOpt
             from -= 1;
         }
     }
-    let room = if from < segs.len() { end - times[from].t0 } else { 0.0 };
+    let scanned = if from < segs.len() { end - times[from].t0 } else { 0.0 };
+    // the caller knows the note (`PlanOptions::last_note`): two notes on one pitch look like one
+    // from here, and the opening then began before the last of them did
+    let room = o.last_note.map_or(scanned, |n| js_min(scanned, js_max(0.0, n)));
     // a sung phrase that ends on a vowel or sonorant is let go by the folds, with the breath still
-    // on, where the last voiced stretch is long enough to keep its tone until the opening starts
-    let let_go = sung && sonorant && !open_end && room >= LET_GO_ROOM;
-    let breath_end = if let_go { end + LET_GO_BREATH } else { end };
+    // on; the opening leads the end by no more than a share of the last note, so a short one
+    // keeps its tone until then. Not when the next phrase comes too soon for the opening to
+    // close again (`LET_GO_ROOM_AFTER`): from this plan's end, not the score's
+    let gradual = if sung && sonorant && !open_end {
+        o.next_sound.map_or(1.0, |at| ((at - end - LET_GO_ROOM_AFTER) / EXHALE_CLOSE).clamp(0.0, 1.0))
+    } else {
+        0.0
+    };
+    let lead = js_min(LET_GO_LEAD, LET_GO_SHARE * room);
+    let breath_end = end + gradual * LET_GO_BREATH;
     gestures.push(Gesture::new(o.t0 + breath_at, breath_end, 0.04, if open_end { 0.07 } else { 0.05 }, 1.0, one(ControlKey::BREATH, 1.0)).label("breath"));
     // ---- end of the breath group: the folds part as the breath stops, so a final obstruent is
     // released into silence instead of into an added vowel ("cat-uh"). After a spoken vowel or
@@ -756,12 +823,14 @@ pub fn plan_timed<'a>(input: impl Iterator<Item = TimedSegment<'a>>, o: &PlanOpt
     // vowel's end, while the breath is still there, and the tone thins over the last tenth of a
     // second instead of being cut off as the pressure crosses the voicing threshold.
     if !open_end {
-        if let_go {
-            let at = end + LET_GO_OPEN_AT;
-            gestures.push(Gesture::new(at, end + 0.1, LET_GO_OPENING, 0.06, LET_GO_STRENGTH, one(ControlKey::ABDUCTION, 0.22)).label(EXHALE_LABEL));
-        } else {
-            let at = end + if sonorant { 0.045 } else { 0.015 };
-            gestures.push(Gesture::new(at, end + 0.1, 0.03, 0.06, 6.0, one(ControlKey::ABDUCTION, 0.22)).label(EXHALE_LABEL));
+        // Move one gesture continuously, including its strength and the breath above.
+        // Switching at a fixed gap cost a short note 5 dB for a 0.24 ms longer rest.
+        let blend = |quick: f64, slow: f64| (1.0 - gradual) * quick + gradual * slow;
+        let at = end + blend(if sonorant { 0.045 } else { 0.015 }, LET_GO_OPEN_AT);
+        let opening = blend(0.03, LET_GO_OPEN_AT + lead);
+        let mut exhale = Gesture::new(at, end + EXHALE_END, opening, EXHALE_CLOSE, blend(6.0, LET_GO_STRENGTH), one(ControlKey::ABDUCTION, 0.22)).label(EXHALE_LABEL);
+        if !sung || !sonorant || o.next_sound.is_none_or(|next| fit_exhale(&mut exhale, next)) {
+            gestures.push(exhale);
         }
     }
     // ---- intonation: pitch targets on vowels
@@ -1091,8 +1160,16 @@ pub struct PhraseInput {
 pub fn plan_phrases(phrases: &[PhraseInput], o: &PlanOptions) -> Plan {
     let mut all = Plan { gestures: Vec::new(), segments: Vec::new(), end: o.t0 };
     let mut t = o.t0;
-    for p in phrases {
-        let plan = plan_utterance(&p.segments, &PlanOptions { t0: t, intonation: Some(p.intonation.unwrap_or(Intonation::Statement)), ..o.clone() });
+    for (k, p) in phrases.iter().enumerate() {
+        let po = PlanOptions { t0: t, intonation: Some(p.intonation.unwrap_or(Intonation::Statement)), ..o.clone() };
+        let mut plan = plan_utterance(&p.segments, &po);
+        // a sung phrase with another after it ends knowing where that one starts (its first
+        // segment, 60 ms after its t0), as `plan_song` tells it: unbounded, the final consonant's
+        // hold and the let-go ran into the next phrase at a short pause. The next sound is known
+        // only from this plan's end, which the bound doesn't move, so plan again with it.
+        if po.sung == Some(true) && k + 1 < phrases.len() {
+            plan = plan_utterance(&p.segments, &PlanOptions { next_sound: Some(plan.end + p.pause.unwrap_or(0.25) + 0.06), ..po });
+        }
         all.gestures.extend_from_slice(&plan.gestures);
         all.segments.extend(plan.segments);
         t = plan.end + p.pause.unwrap_or(0.25);
