@@ -107,6 +107,12 @@ impl ArticulatorBank {
     /// mean value, total weight and a speed multiplier. The performer's base target joins with
     /// weight `base_weight`.
     pub fn step(&mut self, dt: f64, blend: Option<&[Blended]>, base_weight: f64) {
+        self.step_with_posture(dt, blend, base_weight, (0.0, 0.0));
+    }
+
+    /// Apply throat posture after blending and before joint limits and
+    /// dynamics. Keep the original vowel targets intact on release.
+    pub(crate) fn step_with_posture(&mut self, dt: f64, blend: Option<&[Blended]>, base_weight: f64, (root, larynx): (f64, f64)) {
         if self.tip_free {
             let tip = rest_tip(self.x.jaw, self.x.tb_x, self.x.tb_y);
             self.target.tt_x = tip.x;
@@ -130,6 +136,11 @@ impl ArticulatorBank {
                     }
                     sp *= b.speed;
                 }
+            }
+            match k {
+                ArticKey::Root if root != 0.0 => tgt += root,
+                ArticKey::Larynx if larynx != 0.0 => tgt += larynx,
+                _ => {}
             }
             let s = ARTIC_SPECS[i];
             if tgt < s.min {

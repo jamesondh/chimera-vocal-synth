@@ -93,6 +93,24 @@ fn the_singer_does_not_allocate() {
     }
 }
 
+#[test]
+fn changing_and_measuring_throat_motion_does_not_allocate() {
+    use chimera::voice::throat::{THROAT_FRAMES, Throat, ThroatMode::*};
+    let mut e = Engine::new(48000.0);
+    let mut trace = [[0.0; 4]; THROAT_FRAMES];
+    let mut buf = [0.0; 4096];
+    e.set_gate(1.0);
+    e.render(&mut buf);
+    let before = counts();
+    for mode in [Rasp, Undertone, Growl, Rattle, DeathGrowl, Off] {
+        e.voice_mut().set_throat(Throat { mode, ..Throat::default() });
+        e.render(&mut buf);
+        e.voice().throat_trace(&mut trace);
+        std::hint::black_box(&trace);
+    }
+    assert_eq!(counts(), before);
+}
+
 /// The longest syllable a live note can plan, legato from another: the planner's lists stay inline.
 #[test]
 fn the_longest_syllable_does_not_allocate() {

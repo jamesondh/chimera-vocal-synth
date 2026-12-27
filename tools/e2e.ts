@@ -199,6 +199,31 @@ async function run(viewport: { width: number; height: number }, tag: string) {
   logs.push(`[${tag}] sing a tune: rms ${demoRms.toFixed(4)} on "${demoNow}", after stop ${demoStopped.toFixed(4)}`);
   if (!(demoRms > 0.01) || !demoNow) errors.push(`[${tag}] the tune is not singing the lyrics (rms ${demoRms}, syllable ${demoNow})`);
   if (!(demoStopped < 1e-3)) errors.push(`[${tag}] the tune still sounding after stop: ${demoStopped}`);
+  // The Sing controls must reach the live worklet. The trace must also
+  // disappear on bypass, even when the last key was held in Undertone.
+  const technique = page.getByLabel("Throat technique");
+  await technique.selectOption({ label: "Undertone" });
+  await page.getByRole("button", { name: "Tone", exact: true }).click();
+  const ee = page.locator(".lyrics textarea");
+  await ee.fill("ee");
+  await ee.blur();
+  await page.waitForTimeout(350);
+  await page.keyboard.down("d");
+  await page.waitForTimeout(500);
+  const moving = await page.evaluate(() => {
+    // @ts-expect-error debug handle
+    const trace: Float32Array | undefined = window.__chimeraEngine?.latest?.throat;
+    return trace?.some((v, i) => i % 4 === 1 && v > 0.05);
+  });
+  await page.keyboard.up("d");
+  if (!moving || !(await page.getByRole("img", { name: /Slow replay/ }).isVisible())) errors.push(`[${tag}] no false fold motion while singing`);
+  await technique.selectOption({ label: "Clean" });
+  await page.waitForTimeout(300);
+  const clean = await page.evaluate(() => {
+    // @ts-expect-error debug handle
+    return window.__chimeraEngine.latest.throat === undefined;
+  });
+  if (!clean || await page.getByRole("button", { name: "Folds", exact: true }).count()) errors.push(`[${tag}] Sing kept the fold trace on bypass`);
   // bestiary: every creature, its first call, a key in held-voice mode, and the sustain toggle
   await page.getByRole("radio", { name: "Bestiary" }).click();
   await page.waitForTimeout(300);

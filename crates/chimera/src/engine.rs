@@ -114,6 +114,7 @@ impl Engine {
         let mut src = SourcePatch::from_source(&prev.source);
         src.f0 = Some(default_f0(body));
         self.voice.set_source(&src);
+        self.voice.set_throat(prev.throat());
         let mut target = ArticPatch::default();
         for (k, x) in prev.artic.target.to_array().iter().enumerate() {
             target.values[k] = Some(*x);

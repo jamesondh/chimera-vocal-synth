@@ -134,6 +134,11 @@ class ChimeraProcessor extends AudioWorkletProcessor {
         x.engine_set_source(h);
         break;
       }
+      case "throat": {
+        const { mode, amount, tuning, coupling } = m.values;
+        x.engine_set_throat(h, mode, amount, tuning, coupling);
+        break;
+      }
       case "gate":
         x.engine_set_gate(h, m.level);
         break;
@@ -248,9 +253,11 @@ class ChimeraProcessor extends AudioWorkletProcessor {
     const p = x.engine_telemetry(h);
     const block = new Float64Array(this.mem, p, telemetryLength(new Float64Array(this.mem, p, TELE_HEADER)));
     const { t, nPh, nOr } = decodeTelemetry(block, new Uint8Array(this.mem, x.engine_tele_labels(h), TELE_LABELS));
+    const scope = x.engine_throat_trace(h);
     return {
       type: "telemetry",
       t,
+      throat: scope ? new Float32Array(this.mem, scope, 256 * 4).slice() : undefined,
       load: this.load,
       body: this.body(),
       nPh,

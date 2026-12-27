@@ -7,7 +7,7 @@ import { chimeraModule } from "../wasm/chimera.ts";
 import { inPlugin, ipc, sendToPlugin, setParam, volumeToDb } from "./pluginBridge.ts";
 import { SampleAnalyser, type Analyser } from "./sampleAnalyser.ts";
 import { preferPlaybackSession } from "./session.ts";
-import type { ToWorklet, FromWorklet, TelemetryMessage, PlannedMessage, CreatureTelemetryMessage } from "../worklet/protocol.ts";
+import type { ToWorklet, FromWorklet, TelemetryMessage, PlannedMessage, CreatureTelemetryMessage, Throat } from "../worklet/protocol.ts";
 import type { BodyMix } from "../wasm/types.ts";
 import type { HumanArtic } from "../wasm/types.ts";
 import type { VoiceSource } from "../wasm/types.ts";
@@ -69,6 +69,7 @@ export class AudioEngine {
   private pendingArtic: Partial<HumanArtic> | null = null;
   private pendingTipFree: boolean | undefined;
   private pendingSource: Partial<VoiceSource> | null = null;
+  private pendingThroat: Throat | null = null;
   private pendingCParams: Record<string, number> | null = null;
   private flushScheduled = false;
   private readyListeners = new Set<() => void>();
@@ -474,6 +475,12 @@ export class AudioEngine {
     this.scheduleFlush();
   }
 
+  setThroat(values: Throat): void {
+    if (inPlugin) return;
+    this.pendingThroat = values;
+    this.scheduleFlush();
+  }
+
   private scheduleFlush(): void {
     if (this.flushScheduled) return;
     this.flushScheduled = true;
@@ -487,6 +494,10 @@ export class AudioEngine {
       if (this.pendingSource) {
         this.send({ type: "source", values: this.pendingSource });
         this.pendingSource = null;
+      }
+      if (this.pendingThroat) {
+        this.send({ type: "throat", values: this.pendingThroat });
+        this.pendingThroat = null;
       }
       if (this.pendingCParams) {
         this.send({ type: "cparams", values: this.pendingCParams });

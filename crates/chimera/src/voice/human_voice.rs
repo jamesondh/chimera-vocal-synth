@@ -3,6 +3,7 @@
 //! AudioWorklet, a DAW's audio thread) and offline, sample for sample.
 
 use super::human_airway::HumanAirway;
+use super::throat::{THROAT_FRAMES, Throat, ThroatModel, ThroatState};
 use crate::airway::decimator::Decimator;
 use crate::anatomy::geom::Vec2;
 use crate::anatomy::human::{ArticKey, ArticPatch, BODY_MALE, HumanBody, N_ARTIC};
@@ -207,6 +208,7 @@ pub struct HumanVoice {
     pub fs: f64,
     pub airway: HumanAirway,
     pub glottis: crate::sources::glottis::ParametricGlottis,
+    throat: ThroatModel,
     pub artic: ArticulatorBank,
     pub source: VoiceSource,
     dec: Decimator,
@@ -286,6 +288,7 @@ impl HumanVoice {
             fs_out,
             m,
             fs,
+            throat: ThroatModel::new(fs, airway.pharynx, body.scale),
             airway,
             glottis: crate::sources::glottis::ParametricGlottis::new(fs),
             artic: ArticulatorBank::new(),
@@ -366,6 +369,24 @@ impl HumanVoice {
     pub fn set_source(&mut self, values: &SourcePatch) {
         values.apply(&mut self.source);
         self.apply_source();
+    }
+
+    /// Enable or change flow-driven motion above the vocal folds. Off by default.
+    pub fn set_throat(&mut self, controls: Throat) {
+        self.throat.set(controls);
+    }
+
+    pub fn throat(&self) -> Throat {
+        self.throat.controls()
+    }
+
+    pub fn throat_state(&self) -> ThroatState {
+        self.throat.state
+    }
+
+    /// Copy the last 32 ms of motion, oldest sample first.
+    pub fn throat_trace(&self, out: &mut [[f32; 4]; THROAT_FRAMES]) {
+        self.throat.trace(out);
     }
 
     /// Add gestures (times on the voice clock).
@@ -462,7 +483,12 @@ impl HumanVoice {
                 net.set_fixed_pressure(lungs, self.p_lung_now + lung_excess * self.lung_flow);
                 let a = self.glottis.next(net.p[sub_node] - net.p[supra]);
                 net.set_port_area(gp, a);
-                let y = net.step();
+                let y = if self.throat.active() {
+                    let jets = self.throat.advance(net, gp, a, self.glottis.f0_now, self.glottis.voicing);
+                    net.step_with_jets(&jets)
+                } else {
+                    net.step()
+                };
                 if self.dec.push(y) {
                     // output sample
                     let mut v = self.dec.value * self.output_gain;
@@ -533,7 +559,7 @@ impl HumanVoice {
             self.score.blend_all(t, &mut self.blend);
             let b = &self.blend;
             // performer's base posture keeps a small say on keys the score controls
-            self.artic.step(dt, Some(&b[..]), 0.05);
+            self.artic.step_with_posture(dt, Some(&b[..]), 0.05, self.throat.posture(self.gate));
             let gp = &mut self.glottis.params;
             let k2 = self.airway.body.scale * self.airway.body.scale;
             let ab = b[ControlKey::ABDUCTION.index()];
@@ -559,11 +585,12 @@ impl HumanVoice {
                 self.score.prune(t - 0.2);
             }
         } else {
-            self.artic.step(dt, None, 1.0);
+            self.artic.step_with_posture(dt, None, 1.0, self.throat.posture(self.gate));
             self.glottis.params.abduction = self.base_abduction;
             self.glottis.params.closure = self.base_closure;
             self.score_f0 = None;
         }
+        self.glottis.params.abduction += self.throat.extra_abduction();
         self.clock += dt;
         // contact constraint on the frame computed anyway; re-apply only if a correction was made
         let x = self.artic.x;
@@ -669,7 +696,7 @@ impl HumanVoice {
         use crate::airway::network::is_denormal;
         let own = [self.gate, self.dc_x, self.dc_y, self.lim_env, self.p_lung_now, self.lung_flow];
         let artic = ArticKey::ALL.iter().filter(|k| is_denormal(self.artic.x.get(**k))).count() + self.artic.v.iter().filter(|v| is_denormal(**v)).count();
-        self.airway.net.denormal_states() + self.glottis.denormal_states() + own.iter().filter(|x| is_denormal(**x)).count() + self.flow_sm.iter().filter(|x| is_denormal(**x)).count() + artic
+        self.airway.net.denormal_states() + self.glottis.denormal_states() + self.throat.denormal_states() + own.iter().filter(|x| is_denormal(**x)).count() + self.flow_sm.iter().filter(|x| is_denormal(**x)).count() + artic
     }
 
     /// Fill a telemetry snapshot and reset the accumulators.

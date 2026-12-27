@@ -85,6 +85,32 @@ describe("wasm engine", () => {
       if (diff) console.log(`${s.name}: first difference at ${first} (${(first / s.fsOut).toFixed(4)} s): wasm ${wasm[first]} native ${native[first]}; max |Δ| ${maxd}`);
       expect(`${s.name}: ${diff} samples differ`).toBe(`${s.name}: 0 samples differ`);
     }
+    const fn = (name: string) => x[name] as F;
+    const h = fn("engine_new")(48000);
+    const native = readFileSync(`${ROOT}target/native-render/throat.f32`);
+    let offset = 0;
+    const compare = (p: number, count: number) => {
+      const bytes = new Uint8Array(x.memory.buffer, p, count * 4);
+      expect(native.subarray(offset, offset + bytes.length).equals(bytes)).toBe(true);
+      offset += bytes.length;
+    };
+    try {
+      expect(fn("engine_throat_trace")(h)).toBe(0);
+      fn("engine_set_gate")(h, 1);
+      for (let mode = 1; mode <= 5; mode++) {
+        fn("engine_set_throat")(h, mode, 0.86, 0, 0.6);
+        // Different block sizes, identical audio and motion.
+        for (let i = 0; i < 64; i++) compare(fn("engine_render")(h, 128), 128);
+        const p = fn("engine_throat_trace")(h);
+        expect(p).toBeGreaterThan(0);
+        compare(p, 256 * 4);
+      }
+      expect(offset).toBe(native.length);
+      fn("engine_set_throat")(h, 0, 0.86, 0, 0.6);
+      expect(fn("engine_throat_trace")(h)).toBe(0);
+    } finally {
+      fn("engine_free")(h);
+    }
   }, 120000);
   test("gesture records are 272 bytes", () => {
     expect(GESTURE_RECORD).toBe(272);

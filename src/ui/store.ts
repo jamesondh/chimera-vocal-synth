@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { engine } from "../audio/AudioEngine.ts";
 import { inPlugin } from "../audio/pluginBridge.ts";
+import type { Throat } from "../worklet/protocol.ts";
 import { DEFAULT_SOURCE, type VoiceSource } from "../wasm/engine.ts";
 import { NEUTRAL, restTip, type HumanArtic } from "../wasm/engine.ts";
 import { defaultF0, PRESETS, sameBody, type BodyMix } from "./body.ts";
@@ -84,6 +85,8 @@ interface State {
   /** show this body without rebuilding the voice yet (a drag in progress; setBody commits it) */
   previewBody: (b: BodyMix) => void;
   setSource: (v: Partial<VoiceSource>) => void;
+  throat: Throat;
+  setThroat: (v: Partial<Throat>) => void;
   setArtic: (v: Partial<HumanArtic>, tipFree?: boolean) => void;
   setVolume: (v: number) => void;
   setHold: (h: boolean) => void;
@@ -127,6 +130,7 @@ function sendState(s: State) {
   engine.setVolume(s.volume);
   if (!sameBody(s.body, PRESETS.male)) engine.setBody(s.body);
   engine.setSource(s.source);
+  if (s.mode === "sing") engine.setThroat(s.throat);
   engine.setArtic(s.artic, s.tipFree);
   if (s.mode === "bestiary") engine.setCreature(s.creature, s.cparams[s.creature]);
   if (s.mode === "beatbox") {
@@ -175,6 +179,7 @@ export const useStore = create<State>((set, get) => ({
   view: { pressure: true, particles: true, grid: false, calipers: true, threeD: false },
   // the app opens on Sing: hearing a song is the quickest way in (the plugin opens there too)
   mode: "sing",
+  throat: { mode: 0, amount: 0.75, tuning: 0, coupling: 0.6 },
   setMode: (m) => {
     const prev = get().mode;
     if (prev === m) return;
@@ -188,6 +193,8 @@ export const useStore = create<State>((set, get) => ({
     session++;
     // notes held across the switch would keep breathing into the other voice
     set({ mode: m, heldNotes: [] });
+    if (prev === "sing") engine.setThroat({ ...get().throat, mode: 0 });
+    if (m === "sing") engine.setThroat(get().throat);
     if (prev === "play" && !get().source.voiced) {
       whisperInPlay = true;
       get().setSource({ voiced: true });
@@ -336,6 +343,10 @@ export const useStore = create<State>((set, get) => ({
   setSource: (v) => {
     set((s) => ({ source: { ...s.source, ...v } }));
     engine.setSource(v);
+  },
+  setThroat: (v) => {
+    set((s) => ({ throat: { ...s.throat, ...v } }));
+    if (get().mode === "sing") engine.setThroat(get().throat);
   },
   setArtic: (v, tipFree) => {
     set((s) => ({ artic: { ...s.artic, ...v }, tipFree: tipFree ?? s.tipFree }));
