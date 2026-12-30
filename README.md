@@ -37,8 +37,9 @@ for tests and the `chimera` CLI.
   For English text, pick [**California**](docs/california.md) in the Voice menu to hear a
   connected Southern California reading instead of CHIMERA's own.
 - **Sing**: type words and the **Sing** button sings them to a tune picked by its mood, each line
-  fitted to a phrase of it (Tempo and Key on the Voice screen); **Record video** sings it again into a
-  9:16 clip to share. The keys sing the same words a syllable at a time, legato or not, onto a
+  fitted to a phrase of it (Tempo and Key on the Voice screen, and Breath: off, or an audible breath
+  of 0.3–0.6 s between the lines, with Level for how loud it is); **Record video** sings it again
+  into a 9:16 clip to share. The keys sing the same words a syllable at a time, legato or not, onto a
   pitch roll; consonants land before the beat. Lyrics can be English, Turkish, Spanish or Finnish
   (chosen with EN/TR/ES/FI: Latin script can't tell them apart), Mandarin (Han characters), Korean
   (Hangul: one block per note, with Korean sound rules), Japanese (kana, one mora per note) or
