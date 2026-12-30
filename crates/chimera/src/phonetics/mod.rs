@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 pub mod beatbox;
 pub mod california;
 pub mod durations;
+pub mod dutch;
 pub mod english;
 pub mod finnish;
 pub mod inventory;
@@ -30,6 +31,10 @@ pub mod vowel_data;
 #[serde(rename_all = "camelCase")]
 pub struct Segment {
     pub ipa: String,
+    /// Read two single-letter vowels as a falling diphthong. The IPA alone may have a
+    /// different meaning in a saved score, which has no language setting.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub vowel_pair: bool,
     /// duration override (s)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dur: Option<f64>,

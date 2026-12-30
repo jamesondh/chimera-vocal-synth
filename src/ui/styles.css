@@ -2308,6 +2308,11 @@ input[type="range"]::-moz-range-thumb {
   gap: 4px;
 }
 
+/* On narrow phones the Spanish accent menu can go below the five language chips. */
+.lang-pick {
+  flex-wrap: wrap;
+}
+
 .ipa-chip {
   text-transform: none;
   font-size: 12px;

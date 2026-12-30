@@ -321,7 +321,7 @@ describe("Sing mode, live keys", () => {
     sing().setLyrics("Hello there");
   });
 
-  test("the Tune menu lists the moods, then every song under its language; a Latin-script song sets EN/TR/ES/FI, another script leaves it", async () => {
+  test("the Tune menu lists the moods, then every song under its language; a Latin-script song sets the language chip, another script leaves it", async () => {
     const { TUNES, TUNE_MENU, SONG_LANG, isLatin } = await import("../src/song/tunes.ts");
     const { DEMO_SONGS } = await import("../src/wasm/engine.ts");
     const sing = useSing.getState;
@@ -331,8 +331,8 @@ describe("Sing mode, live keys", () => {
     for (const t of TUNES.filter((t) => t.lyrics !== undefined)) expect(SONG_LANG[t.name], t.name).toBeDefined();
     expect(Object.keys(SONG_LANG).every((n) => DEMO_SONGS.some((d) => d.name === n))).toBe(true);
     expect([byName("送别"), byName("さくら さくら"), byName("Ночной ветер"), byName("Daisy Bell")].map((t) => t.lang)).toEqual(["zh", "ja", "ru", "en"]);
-    // EN, TR and FI are what picking a song can set; the other scripts read themselves
-    expect((["en", "tr", "es", "fi", "zh", "ja", "ko", "ru"] as const).filter((l) => isLatin(l))).toEqual(["en", "tr", "es", "fi"]);
+    // Both demo songs and stored settings can set the chip. Other scripts read themselves.
+    expect(["en", "tr", "es", "fi", "nl", "zh", "ja", "ko", "ru", "constructor", ["nl"]].filter(isLatin)).toEqual(["en", "tr", "es", "fi", "nl"]);
     // every tune once: the moods first, then the songs, each language's together under its heading
     expect(TUNE_MENU.map((e) => e.tune.id).sort()).toEqual(TUNES.map((t) => t.id).sort());
     const groups = TUNE_MENU.map((e) => e.group).filter((g, i, a) => a.indexOf(g) === i);

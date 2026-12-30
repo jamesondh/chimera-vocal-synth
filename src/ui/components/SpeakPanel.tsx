@@ -34,6 +34,7 @@ const EXAMPLES: Record<Lang, string[]> = {
   tr: ["Merhaba, nasılsın?", "Bugün hava çok güzel.", "Türkçe konuşabiliyor musun?", "Şu köşe yaz köşesi, şu köşe kış köşesi."],
   es: ["Hola. ¿Me oyes?", "El rápido zorro marrón salta sobre el perro perezoso.", "Cada sonido es aire que pasa por una garganta.", "En medio de la guerra, el país luchaba por mantener un caldo caliente."],
   fi: ["Hei, kuuletko minua?", "Revontulet leiskuvat talven yllä.", "Vesihiisi sihisi hississä.", "Yöllä Suomi soi hiljaa.", "Ärrän kierrän ympäri orren, ässän pistän taskuun."],
+  nl: ["Hallo, kun je me horen?", "De zon schijnt over het water.", "Elk geluid hier is lucht die door een keel beweegt.", "De kat krabt de krullen van de trap."],
 };
 
 // IPA pulmonic consonant chart (rows = manner, columns = place); empty cells are null

@@ -9,14 +9,14 @@
 import { DEMO_SONGS, type Lang } from "../wasm/engine.ts";
 
 /**
- * The language a demo song is in: one of the Latin-script languages EN/TR/ES/FI chooses between, or a
+ * The language a demo song is in: one of the Latin-script languages the player chooses between, or a
  * script with a front end of its own.
  */
 export type SongLang = Lang | "zh" | "ja" | "ko" | "ru";
 
 /**
  * Each demo song's language, declared: its letters can't say (Latin script can't tell English,
- * Turkish and Finnish apart, and a Finnish line needn't have an ä). A song added to the engine's
+ * Turkish, Spanish, Finnish and Dutch apart). A song added to the engine's
  * catalog gets a line here; a test fails until it has one.
  */
 export const SONG_LANG: Readonly<Record<string, SongLang>> = {
@@ -26,11 +26,11 @@ export const SONG_LANG: Readonly<Record<string, SongLang>> = {
   "送别": "zh",
 };
 
-/** the languages EN/TR/ES/FI chooses between (a Lang added to the engine must be added here too) */
-const LATIN: Record<Lang, true> = { en: true, tr: true, es: true, fi: true };
+/** the languages of the chips in Speak and Sing */
+const LATIN: Record<Lang, true> = { en: true, tr: true, es: true, fi: true, nl: true };
 
-/** whether a song's language is one EN/TR/ES/FI chooses (picking the song sets it) */
-export const isLatin = (l: SongLang | undefined): l is Lang => l !== undefined && Object.hasOwn(LATIN, l);
+/** Whether a demo song's language or a saved setting matches a chip. */
+export const isLatin = (l: unknown): l is Lang => typeof l === "string" && Object.hasOwn(LATIN, l);
 
 export interface Tune {
   id: string;
@@ -133,6 +133,7 @@ const LANG_NAMES: Record<SongLang, string> = {
   tr: "Turkish",
   es: "Spanish",
   fi: "Finnish",
+  nl: "Dutch",
   zh: "Mandarin",
   ja: "Japanese",
   ko: "Korean",

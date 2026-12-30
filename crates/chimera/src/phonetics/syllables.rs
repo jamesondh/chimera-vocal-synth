@@ -8,7 +8,7 @@
 //! and the spelling is split to match for display ("twin-kle"). Hangul words go to
 //! [`super::korean`], one syllable per block, Cyrillic words to [`super::russian`], kana to
 //! [`super::japanese`], one mora per note. Latin script is English unless the player chooses
-//! Turkish or Spanish ([`Lang`], [`super::turkish`], [`super::spanish`]): the script can't tell
+//! Turkish, Spanish, Finnish or Dutch ([`Lang`]): the script can't tell
 //! them apart. Typed hyphens force syllable breaks; a lone "-" (or "~") holds the previous vowel
 //! onto the next note (melisma), as in vocaloid editors.
 
@@ -18,9 +18,10 @@ use super::japanese::Japanese;
 use super::korean::Korean;
 use super::mandarin::{Mandarin, MandarinLexicon, Pinyin};
 use super::russian::Russian;
+use super::dutch::{Dutch, PinyinBesideDutch};
 use super::finnish::Finnish;
 use super::turkish::Turkish;
-use super::planner::is_vowel;
+use super::planner::segment_is_vowel;
 use super::{Segment, Syllable};
 use serde::{Deserialize, Serialize};
 
@@ -129,7 +130,7 @@ pub fn syllabify_with(segs: &[Segment], is_onset: impl Fn(&[Segment]) -> bool) -
 }
 
 pub(super) fn syllabify_by_length(segs: &[Segment], onset_len: impl Fn(&[Segment]) -> usize) -> Vec<SyllableParts> {
-    let vi: Vec<usize> = segs.iter().enumerate().filter(|(_, s)| is_vowel(&s.ipa, BodyMix::MALE)).map(|(i, _)| i).collect();
+    let vi: Vec<usize> = segs.iter().enumerate().filter(|(_, s)| segment_is_vowel(s, BodyMix::MALE)).map(|(i, _)| i).collect();
     if vi.is_empty() {
         return Vec::new();
     }
@@ -552,11 +553,12 @@ pub enum Lang {
     Tr,
     Es,
     Fi,
+    Nl,
 }
 
 /// Lyrics → sung syllables through every built-in front end, with Latin script read as `lang`:
 /// pinyin (only words with tones; before the Latin-script language, which shares its alphabet),
-/// English (`g2p`), Turkish, Spanish or Finnish, Korean, Russian, Japanese kana, and Mandarin with
+/// English (`g2p`), Turkish, Spanish, Finnish or Dutch, Korean, Russian, Japanese kana, and Mandarin with
 /// its lexicon (empty: Han characters are skipped). The one list the app, the wasm engine and the
 /// CLI all read lyrics through, so a new front end can't be missing from one of them.
 pub fn lyrics_in(text: &str, g2p: &impl WordSource, zh: &MandarinLexicon, lang: Lang) -> Vec<Syllable> {
@@ -569,6 +571,8 @@ pub fn lyrics_in(text: &str, g2p: &impl WordSource, zh: &MandarinLexicon, lang: 
             let nfc = super::spanish::normalize_spanish(text);
             read_lyrics(&nfc, &[&Spanish(g2p), &Pinyin, &Korean, &Russian, &Japanese, &Mandarin(zh)])
         }
+        // In Dutch, hé and hè are words. Keep unambiguous pinyin such as nǐ and ni3.
+        Lang::Nl => read_lyrics(&super::dutch::normalize_lyrics(text), &[&PinyinBesideDutch, &Dutch, &Korean, &Russian, &Japanese, &Mandarin(zh)]),
         Lang::Fi => {
             let nfc = super::finnish::normalize_nfc(text);
             let mut out = read_lyrics(&nfc, &[&Pinyin, &Finnish, &Korean, &Russian, &Japanese, &Mandarin(zh)]);

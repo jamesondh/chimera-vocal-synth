@@ -163,6 +163,8 @@ export interface Segment {
   wordEnd?: boolean;
   /** start of an internal component of a hyphenated English speech word */
   componentStart?: boolean;
+  /** read two single-letter vowels as a falling diphthong, even in a score with no language */
+  vowelPair?: boolean;
   /** a voiceless stop or affricate's aspiration as its front end decides it */
   aspirated?: boolean;
   /** how long an aspirated stop aspirates (s); unset: 50 ms */
@@ -214,10 +216,10 @@ export interface Plan {
   end: number;
 }
 
-/** The language Latin-script words are read in: their script can't tell English, Turkish, Spanish
- *  and Finnish apart, so the player chooses (Rust's `syllables::Lang`). Hangul and Cyrillic go to
+/** The language Latin-script words are read in: their script can't tell English, Turkish, Spanish,
+ *  Finnish and Dutch apart, so the player chooses (Rust's `syllables::Lang`). Hangul and Cyrillic go to
  *  their own front ends. */
-export type Lang = "en" | "tr" | "es" | "fi";
+export type Lang = "en" | "tr" | "es" | "fi" | "nl";
 
 export interface Phrase {
   segments: Segment[];

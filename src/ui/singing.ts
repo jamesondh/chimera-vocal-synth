@@ -34,7 +34,7 @@ export const roll: { notes: RollNote[] } = { notes: [] };
 
 export const DEFAULT_LYRICS = "Hello there, I am a voice made of air.";
 /** the opening words in each language (choosing the other language swaps one for the other) */
-const DEFAULT_LYRICS_OF: Record<Lang, string> = { en: DEFAULT_LYRICS, tr: "Merhaba, ben havadan yapılmış bir sesim.", es: "Hola, soy una voz hecha de aire.", fi: "Hei, olen ilmasta tehty ääni." };
+const DEFAULT_LYRICS_OF: Record<Lang, string> = { en: DEFAULT_LYRICS, tr: "Merhaba, ben havadan yapılmış bir sesim.", es: "Hola, soy una voz hecha de aire.", fi: "Hei, olen ilmasta tehty ääni.", nl: "Hallo daar, ik ben een stem van lucht." };
 
 /** sung when the lyrics are empty */
 const AH: Syllable = { text: "ah", onset: [], nucleus: { ipa: "ɑ", stress: 1 }, coda: [], wordEnd: true, phraseEnd: false };
@@ -84,7 +84,7 @@ function kept(): { lyrics: string; lang: Lang; dialect: DialectPreset; tune: str
     if (!k) return d;
     return {
       lyrics: typeof k.lyrics === "string" ? k.lyrics : d.lyrics,
-      lang: k.lang === "tr" || k.lang === "es" || k.lang === "fi" ? k.lang : d.lang,
+      lang: isLatin(k.lang) ? k.lang : d.lang,
       dialect: k.dialect === "rioplatense" || k.dialect === "castellano" ? k.dialect : d.dialect,
       tune: TUNES.some((t) => t.id === k.tune) ? (k.tune as string) : d.tune,
       tempo: typeof k.tempo === "number" && k.tempo >= 0.5 && k.tempo <= 1.5 ? k.tempo : d.tempo,
@@ -154,7 +154,7 @@ export const useSing = create<SingState>((set, get) => ({
     const { lyrics, lang } = get();
     const asWritten = TUNES.some((t) => t.lyrics === lyrics);
     if (words !== undefined) {
-      // a demo song brings its words; one in a Latin-script language sets EN/TR/ES/FI to it (another
+      // a demo song brings its words; one in a Latin-script language sets the chip to it (another
       // script is read by its own front end, so the language stays as chosen). The player's own
       // words and language come back with a mood
       const read: Lang = isLatin(song!.lang) ? song!.lang : lang;

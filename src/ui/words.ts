@@ -15,7 +15,7 @@ export interface WordSpan {
  */
 export function wordSpans(phrases: { segments: Segment[]; words?: string[] }[], plan: Plan): WordSpan[] {
   const out: WordSpan[] = [];
-  const counts = plannedCounts(phrases.flatMap((p) => p.segments.map((s) => s.ipa)));
+  const counts = plannedCounts(phrases.flatMap((p) => p.segments.map((s) => s.vowelPair ? s : s.ipa)));
   let k = 0, j = 0;
   for (const p of phrases) {
     let wi = 0, t0: number | null = null, ipa = "";

@@ -816,7 +816,7 @@ impl SpokenPhrase {
             return None;
         }
         let body = crate::anatomy::human::BodyMix::MALE;
-        let last_vowel = self.segments.iter().rposition(|s| super::planner::is_vowel(&s.ipa, body));
+        let last_vowel = self.segments.iter().rposition(|s| super::planner::segment_is_vowel(s, body));
         for &(i, tone, prev) in &self.toned {
             self.segments[i].pitch = Some(tone_pitch(tone, prev, Some(i) == last_vowel));
         }

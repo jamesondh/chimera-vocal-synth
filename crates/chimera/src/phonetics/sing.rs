@@ -18,7 +18,7 @@
 
 use super::inventory::phoneme;
 use crate::anatomy::human::{ArticKey, BodyMix};
-use super::planner::{EXHALE_LABEL, PlanOptions, TimedSegment, held_vowel, offglide, onglide, plan_timed, plan_utterance, vowel_artic};
+use super::planner::{EXHALE_LABEL, PlanOptions, TimedSegment, held_vowel, offglide, onglide, plan_timed, plan_utterance, vowel_artic, vowel_pair};
 use super::{Bend, Edge, Intonation, Plan, PlannedSegment, Segment, Syllable};
 use crate::control::score::{ControlKey, Gesture, Label, Targets};
 use crate::math::{js_max, js_min};
@@ -54,6 +54,14 @@ fn consonants_at(segs: &[Segment], body: BodyMix, k: f64, hz: f64) -> Vec<Segmen
         c.f0 = Some(hz);
     }
     out
+}
+
+/// The vowel held on the note and the optional glide on its release, in songs and live.
+fn sung_vowels(ipa: &str, pair: bool) -> (&str, Option<&str>) {
+    match vowel_pair(ipa, pair) {
+        Some(&[a, b]) => (a, Some(b)),
+        None => (held_vowel(ipa), offglide(ipa)),
+    }
 }
 
 /// A falling diphthong (or a triphthong) glides off over this share of its held part, unless its
@@ -308,30 +316,30 @@ pub fn plan_song(notes: &[SungNote], o: &SongOptions) -> Plan {
             // the nucleus in time: the vowel that holds from the beat (a rising nucleus's glide
             // came with the onset), and a falling off-glide over the held part's last share (not
             // when a melisma continues the vowel)
-            let nuc = n.syl.nucleus.ipa.as_str();
+            let (held, tail) = sung_vowels(&n.syl.nucleus.ipa, n.syl.nucleus.vowel_pair);
             let rest = vdur;
             // the syllable whose rhyme this is decides (a melisma's ending is its parent's)
             let closing = last_of_chain(notes, k).closing.filter(|c| *c > 0.0);
-            match (offglide(nuc).filter(|_| !next_melisma), closing) {
+            match (tail.filter(|_| !next_melisma), closing) {
                 // a closing rhyme: the vowel moves into the off-glide over the note's end and the
                 // glide is not held (half the movement is the glide coming in, half the vowel letting go)
                 (Some(b), Some(c)) => {
                     let half = 0.5 * js_min(c, CLOSING_SHARE * rest);
-                    segs.push(nucleus_part(held_vowel(nuc), rest - half, hz, &n.syl.nucleus));
+                    segs.push(nucleus_part(held, rest - half, hz, &n.syl.nucleus));
                     segs.push(Segment { glide: Some(half), ..nucleus_part(b, half, hz, &n.syl.nucleus) });
                 }
                 (Some(b), None) => {
                     let share = js_min(0.95, js_max(0.05, last_of_chain(notes, k).offglide_share.unwrap_or(OFFGLIDE)));
-                    segs.push(nucleus_part(held_vowel(nuc), rest * (1.0 - share), hz, &n.syl.nucleus));
+                    segs.push(nucleus_part(held, rest * (1.0 - share), hz, &n.syl.nucleus));
                     segs.push(nucleus_part(b, rest * share, hz, &n.syl.nucleus));
                 }
-                (None, _) => segs.push(nucleus_part(held_vowel(nuc), rest, hz, &n.syl.nucleus)),
+                (None, _) => segs.push(nucleus_part(held, rest, hz, &n.syl.nucleus)),
             }
             if coda.first().is_some_and(|c| matches!(c.ipa.as_str(), "m" | "n" | "ŋ")) {
                 // the syllable whose coda this is decides (a melisma's coda is its parent's)
                 let lead = last_of_chain(notes, k).nasal_lead.unwrap_or(0.0);
                 if closing.is_some() {
-                    closing_spans.push((starts[k], starts[k] + vdur, lead, coda_approach(&coda[0].ipa, held_vowel(nuc), o.body)));
+                    closing_spans.push((starts[k], starts[k] + vdur, lead, coda_approach(&coda[0].ipa, held, o.body)));
                     if k == j && coda.len() == 1 {
                         final_coda = closure(&coda[0].ipa, o.body).map(|t| (starts[k] + vdur + total(&coda), t));
                     }
@@ -512,6 +520,7 @@ pub struct LiveSyllable {
     pub onset: Cluster,
     /// vowel (a diphthong stays one nucleus: "aɪ")
     pub nucleus: Label,
+    pub vowel_pair: bool,
     /// the nucleus's marks, as [`Segment`]'s
     pub nasalized: Option<bool>,
     pub breathy: Option<bool>,
@@ -523,7 +532,7 @@ pub struct LiveSyllable {
 impl LiveSyllable {
     /// Sung when the lyrics are empty.
     pub fn ah() -> LiveSyllable {
-        LiveSyllable { onset: Cluster::default(), nucleus: Label::new("ɑ"), nasalized: None, breathy: None, coda: Cluster::default(), melisma: false }
+        LiveSyllable { onset: Cluster::default(), nucleus: Label::new("ɑ"), vowel_pair: false, nasalized: None, breathy: None, coda: Cluster::default(), melisma: false }
     }
 }
 
@@ -532,6 +541,7 @@ impl From<&Syllable> for LiveSyllable {
         LiveSyllable {
             onset: Cluster::from_segments(&s.onset),
             nucleus: Label::new(&s.nucleus.ipa),
+            vowel_pair: s.nucleus.vowel_pair,
             nasalized: s.nucleus.nasalized,
             breathy: s.nucleus.breathy,
             coda: Cluster::from_segments(&s.coda),
@@ -571,7 +581,7 @@ fn live_nucleus_part<'a>(ipa: &'a str, dur: f64, hz: f64, syl: &LiveSyllable) ->
 /// What follows a held vowel: a falling diphthong's (or a triphthong's) glide at the note's pitch
 /// (a rising one already holds its vowel), and the coda.
 fn push_tail<'a>(out: &mut LiveSegments<'a>, syl: &'a LiveSyllable, body: BodyMix, hz: f64) {
-    if let Some(b) = offglide(syl.nucleus.as_str()) {
+    if let Some(b) = sung_vowels(syl.nucleus.as_str(), syl.vowel_pair).1 {
         out.push(live_nucleus_part(b, 0.07, hz, syl));
     }
     push_consonants(out, &syl.coda, body, 0.7);
@@ -593,7 +603,8 @@ pub fn plan_note_on_into(syl: &LiveSyllable, midi: f64, o: &LiveNoteOn, out: &mu
     if let Some(a) = onglide(nucleus) {
         segs.push(live_nucleus_part(a, MEDIAL_GLIDE, hz, syl));
     }
-    segs.push(live_nucleus_part(held_vowel(nucleus), HOLD, hz, syl));
+    let (held, _) = sung_vowels(nucleus, syl.vowel_pair);
+    segs.push(live_nucleus_part(held, HOLD, hz, syl));
     let first = out.len();
     let timing = plan_timed(segs.into_iter(), &PlanOptions { body: o.body, t0: LIVE_T0, f0: Some(hz), intonation: Some(Intonation::Flat), open_end: Some(true), ..Default::default() }, out, None);
     for g in &mut out[first..] {

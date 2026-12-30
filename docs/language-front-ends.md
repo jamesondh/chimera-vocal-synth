@@ -11,6 +11,7 @@ lyrics ──► router ──► FRONT END ──► syllables ──► BACK E
                         Pinyin: typed with tones
                         Russian: spelling rules
                         Spanish: spelling rules
+                        Dutch: spelling rules
                         explicit syllables
 ```
 
@@ -40,6 +41,7 @@ Choosing a speech voice leaves the lyric router and note timing alone.
 | Latin, when chosen | Turkish | nothing: spelling rules, stress by rule ([turkish.md](turkish.md)) | `phonetics/turkish.rs` |
 | Latin, when chosen | Spanish | nothing: spelling rules, written stress and dialect presets | `phonetics/spanish.rs` |
 | Latin, when chosen | Finnish | nothing: phonemic spelling rules, initial stress ([finnish.md](finnish.md)) | `phonetics/finnish.rs` |
+| Latin, when chosen | Dutch | spelling rules and a short list of respelled words ([dutch.md](dutch.md)) | `phonetics/dutch.rs` |
 
 The router (`read_lyrics` in `syllables.rs`) sends each word to the front end whose script it is
 in, so a line can mix them (`我爱你 hello 빵야 nǐhǎo`). It also handles what every language
@@ -47,8 +49,10 @@ shares: melisma marks (`-` or `~` alone after a word, punctuation allowed after 
 phrase punctuation (ASCII and full-width `，。！？`) and word ends.
 
 Script can't tell Latin-script languages apart, so the player chooses which front end reads Latin
-script: English unless Turkish, Spanish or Finnish is chosen (`Lang` in `syllables.rs`; EN/TR/ES/FI
-in Speak and Sing). Toned pinyin and the other scripts are routed as before whichever is chosen.
+script. English is the default. Speak and Sing share one setting (`Lang` in `syllables.rs`) for
+English, Turkish, Spanish, Finnish and Dutch. In Sing, the Dutch reader keeps words like `hé`
+and `hè`. A tone digit or a tone-marked vowel outside Dutch spelling still selects pinyin
+(`ni3`, `nǐ`, `mā`, `lǜ`).
 
 Speak has its own router (`speak.rs`), since it reads free prose rather than lyrics: a line is split
 into script runs and each run goes to its reader. Han characters are Mandarin; other Latin words and
@@ -56,7 +60,7 @@ numbers go to the chosen language's reader (Spanish with its dialect), with its 
 words keep English speech's durations and stop aspiration beside Mandarin), and so does the
 punctuation they touch, past spaces (`1.923,5`, `− 3,05`, `womens’`). Toned pinyin counts only in a
 line of pinyin: a sentence whose every Latin word parses as toned pinyin, with two tones written
-(marks in either case, or numbers with 0 or 5 for the neutral tone: `nǐ hǎo`, `NǏ HǍO`,
+when English is selected (marks in either case, or numbers with 0 or 5 for the neutral tone: `nǐ hǎo`, `NǏ HǍO`,
 `ni3 ma0`, `Xī’ān`) or Han or kana beside it (`hǎo か`). One other word keeps them all with the
 chosen language, and so does one tone on its own, so `Māori`, `élan`, `He3` and `Dé` stay English.
 Text with no Mandarin is read by the chosen language's reader as before. A new script joins as
@@ -76,11 +80,18 @@ declined can't claim a piece of it: `café` stays English's "caf" rather than "c
 "é". Characters no front end claims are skipped, as on main: `Zürich` sings "Z rich". Nothing after
 them is lost.
 
-`chimera syllables "<lyrics>" [en|tr|es|fi] [--dialect neutro|rioplatense|castellano]` prints what
+`chimera syllables "<lyrics>" [en|tr|es|fi|nl] [--dialect neutro|rioplatense|castellano]` prints what
 the front ends read, one JSON syllable per sung note: the quickest way to check a front end.
 `chimera render spanish <out> ["Texto español."] [body] [--dialect ...]` renders Spanish text
 without patching the source. A melody JSON can select the same route with `"lang": "es"` and
 `"dialect": "neutro|rioplatense|castellano"`.
+
+## Dutch
+
+Select NL in the web app or set `"lang": "nl"` in a melody file. Try
+`chimera syllables "De zon schijnt" nl` and `chimera render dutch out/zon "De zon schijnt."`.
+The reader uses the existing vowels for ij/ei, ui and ou/au. See [Dutch](dutch.md) for
+stress marks, hyphenated compounds and the limits of spelling rules.
 
 ## Spanish
 
@@ -119,7 +130,7 @@ it, untried) and the stiff voice of tense stops. A Korean speaker's ear is still
 Hiragana, katakana (and half-width katakana) are read as they are written, with no dictionary:
 **kanji are not claimed.** A Han character goes to the Mandarin front end (a Chinese reading, or
 nothing when its lexicon isn't loaded) and the kana around it are sung, so type Japanese lyrics in
-kana, as most singing editors expect. Kana need no choice in the EN/TR/ES/FI setting (`Lang` only says
+kana, as most singing editors expect. Kana need no choice in the EN/TR/ES/FI/NL setting (`Lang` only says
 what Latin script is); which language a Han text is waits for more language choices ("Not yet").
 
 **One mora is one note**, the convention of Japanese singing, so a note is the unit the song counts
@@ -368,6 +379,9 @@ Every front end writes the same thing, one sung syllable per sounding note:
   from a front vowel, forward and up for -n: what tells 安 from 昂 before the closure), and a
   phrase's last coda stays closed until the voice has faded. Unsaid: the off-glide holds the last
   20% of the note and the coda is a consonant after the vowel.
+- `vowelPair` on a segment or nucleus opts into a falling pair of vowel targets (`ɛi` or `ɑu`
+  for Dutch ij/ei or ou/au). The mark stays with the nucleus on a held note. Other symbols
+  keep their existing reading, as do unmarked syllables in saved scores.
 - `offglideShare`: share of a sung diphthong's vowel spent on its second target (`0.05..=0.95`;
   unsaid: `0.20`, English's falling diphthong hold). Finnish uses `0.45` for balanced closing
   diphthongs and `0.60` for opening `ie uo yö`.
@@ -460,8 +474,8 @@ three of four comparisons.
 ## Not yet
 
 - **More language choices.** Routing by script can't tell German from English, or Cantonese and
-  Japanese from Mandarin, so Latin text is English unless it is toned pinyin, Turkish, Spanish or
-  Finnish is chosen, and Han characters are Mandarin (which leaves a Japanese kanji nowhere to go
+  Japanese from Mandarin, so Latin text is English unless it is toned pinyin or Turkish, Spanish,
+  Finnish or Dutch is chosen, and Han characters are Mandarin (which leaves a Japanese kanji nowhere to go
   but Mandarin's reading). Each new Latin-script language joins `Lang`, the one language setting (#40).
 - **Bends on live notes:** a key pressed in Sing or a note from the plugin (`plan_note_on`) sings
   the note's pitch.

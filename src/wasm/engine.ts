@@ -165,8 +165,8 @@ export class MandarinLexicon {
 
 /**
  * Lyrics → sung syllables through the built-in front ends: pinyin, the Latin-script language
- * (`lang`: English through the page's dictionary, see EnglishG2P, Turkish or Spanish), Korean, Russian,
- * and Mandarin once its lexicon is loaded.
+ * (`lang`: English through the page's dictionary, Turkish, Spanish, Finnish or Dutch), Korean,
+ * Russian, Japanese and Mandarin once its lexicon is loaded.
  */
 export function lyricsToSyllables(text: string, lang: Lang = "en", dialect?: DialectPreset): Syllable[] {
   return call("lyricsToSyllables", { text, lang, dialect });
@@ -235,7 +235,7 @@ export function planUtterance(segments: Segment[], options: PlanOptions): Plan {
 }
 
 /** How many planned segments each segment becomes (a diphthong is planned as its two vowels). */
-export function plannedCounts(ipa: string[]): number[] {
+export function plannedCounts(ipa: (string | Segment)[]): number[] {
   return call("plannedCounts", { ipa });
 }
 

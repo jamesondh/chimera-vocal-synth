@@ -151,6 +151,21 @@ pub fn expand(ipa: &str) -> Option<&'static [&'static str]> {
     })
 }
 
+/// Falling pairs that a front end must opt into. An unmarked IPA string in a saved
+/// score keeps its old meaning. An unsupported mark leaves the symbol alone.
+pub fn vowel_pair(ipa: &str, marked: bool) -> Option<&'static [&'static str; 2]> {
+    match (ipa, marked) {
+        ("ɛi", true) => Some(&["ɛ", "i"]),
+        ("ɑu", true) => Some(&["ɑ", "u"]),
+        _ => None,
+    }
+}
+
+/// Targets for the planner and for the word spans the UI reads from its timeline.
+pub fn expand_marked(ipa: &str, marked: bool) -> Option<&'static [&'static str]> {
+    vowel_pair(ipa, marked).map(|p| p.as_slice()).or_else(|| expand(ipa))
+}
+
 /// A rising nucleus (a rising diphthong or a triphthong): its first part is a short glide.
 pub fn is_rising(ipa: &str) -> bool {
     matches!(ipa, "ia" | "iɛ" | "iɑ" | "iʊ" | "ua" | "uo" | "uɑ" | "uə" | "yɛ" | "uɔ" | "əɝ" | "aɝ" | "iaʊ" | "iəʊ" | "uaɪ" | "ueɪ" | "u̠a" | "u̠ɔ" | "u̠ɑ" | "u̠ə" | "u̠aɪ" | "u̠eɪ" | "iʊ̠" | "iaʊ̠" | "iəʊ̠")
@@ -214,6 +229,11 @@ pub fn is_vowel(ipa: &str, body: BodyMix) -> bool {
     body.weights().iter().any(|(b, w)| *w > 0.0 && t.get(b.as_str()).is_some_and(|t| t.contains_key(ipa)))
         || expand(ipa).is_some()
         || vowel_blend(ipa).is_some()
+}
+
+/// Count a marked pair as one vowel before planning its two targets.
+pub fn segment_is_vowel(s: &Segment, body: BodyMix) -> bool {
+    vowel_pair(&s.ipa, s.vowel_pair).is_some() || is_vowel(&s.ipa, body)
 }
 
 /// The calibrated articulation of a vowel for a body: between presets, the presets' calibrated
@@ -329,6 +349,7 @@ pub const INLINE_SEGMENTS: usize = 24;
 #[derive(Clone, Copy, Debug, Default)]
 pub struct TimedSegment<'a> {
     pub ipa: &'a str,
+    pub vowel_pair: bool,
     /// duration (s), before the speaking rate
     pub dur: f64,
     pub stress: Option<u8>,
@@ -429,7 +450,7 @@ fn english_stop_aspirates(input: &[Segment], i: usize, body: BodyMix) -> bool {
         if input[j - 1].word_end == Some(true) || next.component_start || next.ipa == "_" {
             break;
         }
-        if is_vowel(&next.ipa, body) {
+        if segment_is_vowel(next, body) {
             let after_onset_s = !word_initial && input[i - 1].ipa == "s"
                 && is_english_onset(&input[i - 1..j]);
             return (word_initial || next.stress.unwrap_or(0) > 0) && !after_onset_s;
@@ -465,7 +486,7 @@ pub(super) fn plan_utterance_indexed(
     let english_speech: Vec<bool> = input.iter().map(|s| speech && (o.english_speech || s.english)).collect();
     // durations by the Klatt rules, on whole segments (diphthongs before they are split)
     let mut durs = speech_durations(input, |s| {
-        if is_vowel(&s.ipa, body) {
+        if segment_is_vowel(s, body) {
             return SegInfo { vowel: true, ..Default::default() };
         }
         let d = phoneme(&s.ipa, body);
@@ -484,6 +505,7 @@ pub(super) fn plan_utterance_indexed(
         });
         TimedSegment {
             ipa: &s.ipa,
+            vowel_pair: s.vowel_pair,
             dur: *d,
             stress: s.stress,
             f0: s.f0,
@@ -525,7 +547,7 @@ fn append_timed<'a>(
     // expand diphthongs into two vowel targets sharing the duration
     let mut segs: SmallVec<[Seg; INLINE_SEGMENTS]> = SmallVec::new();
     for s in input {
-        if let Some(parts) = expand(s.ipa) {
+        if let Some(parts) = expand_marked(s.ipa, s.vowel_pair) {
             let base = s.dur;
             // shares of the duration: a falling diphthong 55/45, a rising one 30/70, a triphthong 25/45/30
             let shares: &[f64] = match (parts.len(), is_rising(s.ipa)) {

@@ -15,7 +15,7 @@ use chimera::phonetics::english::EnglishG2P;
 use chimera::phonetics::mandarin::MandarinLexicon;
 use chimera::phonetics::spanish::SpanishG2P;
 use chimera::phonetics::syllables::{Lang, lyrics_in};
-use chimera::phonetics::{Segment, Syllable, california, finnish, ipa, songs, turkish, vowel_data};
+use chimera::phonetics::{Segment, Syllable, california, dutch, finnish, ipa, songs, turkish, vowel_data};
 use chimera::voice::human_airway::HumanAirway;
 use serde_json::{Value, json};
 use std::cell::RefCell;
@@ -153,6 +153,7 @@ fn dispatch(st: &mut State, req: &Value) -> Res {
                     es.to_phrases(&text)
                 }
                 Lang::Fi => finnish::to_phrases(&text),
+                Lang::Nl => dutch::to_phrases(&text),
             };
             to_json(&phrases)
         }
@@ -169,6 +170,7 @@ fn dispatch(st: &mut State, req: &Value) -> Res {
                     to_json(&es.word(&word, reduce))
                 }
                 Lang::Fi => to_json(&finnish::word(&word)),
+                Lang::Nl => to_json(&dutch::word(&word)),
             }
         }
         "californiaSpeech" => to_json(&california::read(&st.g2p, &arg::<String>(req, "text")?, &arg::<PlanOptions>(req, "options")?)),
@@ -176,7 +178,7 @@ fn dispatch(st: &mut State, req: &Value) -> Res {
             st.mandarin.load(&arg::<String>(req, "text")?);
             Ok(json!(true))
         }
-        // every built-in front end: pinyin, English, Turkish, Spanish or Finnish (`lang`, the
+        // every built-in front end: pinyin, English, Turkish, Spanish, Finnish or Dutch (`lang`, the
         // language of Latin-script words; unset: English), Korean, Russian, and Mandarin once its
         // lexicon is loaded
         "lyricsToSyllables" => {
@@ -219,7 +221,21 @@ fn dispatch(st: &mut State, req: &Value) -> Res {
         "planUtterance" => to_json(&planner::plan_utterance(&arg::<Vec<Segment>>(req, "segments")?, &arg::<PlanOptions>(req, "options")?)),
         // how many planned segments each segment becomes (a diphthong plans as its two vowels),
         // so the UI can find a word's span in a plan's timeline
-        "plannedCounts" => to_json(&arg::<Vec<String>>(req, "ipa")?.iter().map(|s| planner::expand(s).map_or(1, |p| p.len())).collect::<Vec<_>>()),
+        "plannedCounts" => {
+            #[derive(serde::Deserialize)]
+            #[serde(untagged)]
+            enum Phone {
+                Bare(String),
+                Marked { ipa: String, #[serde(default, rename = "vowelPair")] pair: bool },
+            }
+            to_json(&arg::<Vec<Phone>>(req, "ipa")?.iter().map(|p| {
+                let (ipa, marked) = match p {
+                    Phone::Bare(ipa) => (ipa, false),
+                    Phone::Marked { ipa, pair } => (ipa, *pair),
+                };
+                planner::expand_marked(ipa, marked).map_or(1, |p| p.len())
+            }).collect::<Vec<_>>())
+        }
         "planPhrases" => to_json(&planner::plan_phrases(&arg::<Vec<PhraseInput>>(req, "phrases")?, &arg::<PlanOptions>(req, "options")?)),
         "planSong" => to_json(&sing::plan_song(&arg::<Vec<SungNote>>(req, "notes")?, &arg::<SongOptions>(req, "options")?)),
         "planNoteOn" => to_json(&sing::plan_note_on(&arg::<Syllable>(req, "syl")?, arg(req, "midi")?, &arg::<NoteOnOptions>(req, "options")?)),
