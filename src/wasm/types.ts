@@ -169,6 +169,8 @@ export interface Segment {
   vot?: number;
   /** tighten the glottal closing ramp on an aspirated stop with a short `vot` (Finnish unaspirated /p t̪ k/) */
   shortRamp?: boolean;
+  /** a vowel coloured by an adjacent emphatic consonant in Arabic */
+  pharyngealized?: boolean;
   /** a vowel said with the velum lowered (IPA combining tilde) */
   nasalized?: boolean;
   /** a consonant with a secondary palatal gesture, the tongue body raised and fronted (IPA ʲ) */
@@ -217,7 +219,9 @@ export interface Plan {
 /** The language Latin-script words are read in: their script can't tell English, Turkish, Spanish
  *  and Finnish apart, so the player chooses (Rust's `syllables::Lang`). Hangul and Cyrillic go to
  *  their own front ends. */
-export type Lang = "en" | "tr" | "es" | "fi";
+export type Lang = "en" | "tr" | "es" | "fi" | "ar";
+
+export type ArabicDialect = "msa" | "egyptian";
 
 export interface Phrase {
   segments: Segment[];

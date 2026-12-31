@@ -280,6 +280,18 @@ describe("Sing mode, live keys", () => {
       expect(sing().at).toBe(n % sing().syllables.length);
       stopSinging();
     }
+    const sawt = songs.find((song) => song.id === "sawt-safir-al-bulbul")!;
+    sing().setTune(sawt.id);
+    expect(sing().lang).toBe("ar");
+    expect(await playTune(sawt.id, MALE, () => Promise.resolve())).toBe(true);
+    const firstPhraseEnd = 0.35 + sawt.phrases[0].reduce((n, [, beats]) => n + beats, 0) * 60 / sawt.bpm;
+    expect(Math.max(...voice.score().map((g) => g.t1))).toBeGreaterThan(firstPhraseEnd);
+    const planEnd = Math.max(...voice.score().map((g) => g.t1));
+    planned({ type: "planned", id: 1, t0: voice.clock - planEnd - 0.01, end: 0 });
+    tickSinging();
+    expect(sing().at).toBe(sing().syllables.length - 1);
+    stopSinging();
+    sing().setLang("en");
     sing().setTune("joyful");
     expect(sing().lyrics).toBe("my own words");
     // edited words are fitted to the song like any tune's
@@ -297,6 +309,7 @@ describe("Sing mode, live keys", () => {
     const { DEFAULT_LYRICS } = await import("../src/ui/singing.ts");
     voice = new WasmVoice(FS);
     const sing = useSing.getState;
+    sing().setLang("en");
     sing().setTune("joyful");
     sing().setLyrics(DEFAULT_LYRICS);
     // the opening words give way to Turkish's, and Turkish letters are read
@@ -329,10 +342,12 @@ describe("Sing mode, live keys", () => {
     // each demo song's language is declared (a song added to the engine's catalog needs a line in
     // SONG_LANG), and every one the menu lists as a song has one
     for (const t of TUNES.filter((t) => t.lyrics !== undefined)) expect(SONG_LANG[t.name], t.name).toBeDefined();
-    expect(Object.keys(SONG_LANG).every((n) => DEMO_SONGS.some((d) => d.name === n))).toBe(true);
+    const arabicSong = byName("Sawt Safir — Rhythmic Recitation");
+    expect(Object.keys(SONG_LANG).every((n) => DEMO_SONGS.some((d) => d.name === n) || n === arabicSong.name)).toBe(true);
     expect([byName("送别"), byName("さくら さくら"), byName("Ночной ветер"), byName("Daisy Bell")].map((t) => t.lang)).toEqual(["zh", "ja", "ru", "en"]);
+    expect(arabicSong.lang).toBe("ar");
     // EN, TR and FI are what picking a song can set; the other scripts read themselves
-    expect((["en", "tr", "es", "fi", "zh", "ja", "ko", "ru"] as const).filter((l) => isLatin(l))).toEqual(["en", "tr", "es", "fi"]);
+    expect((["en", "tr", "es", "fi", "ar", "zh", "ja", "ko", "ru"] as const).filter((l) => isLatin(l))).toEqual(["en", "tr", "es", "fi"]);
     // every tune once: the moods first, then the songs, each language's together under its heading
     expect(TUNE_MENU.map((e) => e.tune.id).sort()).toEqual(TUNES.map((t) => t.id).sort());
     const groups = TUNE_MENU.map((e) => e.group).filter((g, i, a) => a.indexOf(g) === i);
@@ -344,6 +359,7 @@ describe("Sing mode, live keys", () => {
     expect(TUNE_MENU.filter((e) => e.group === "Tunes, any words").every((e) => e.tune.lang === undefined)).toBe(true);
     expect(TUNE_MENU.find((e) => e.tune.name === "送别")!.group).toBe("Songs in Mandarin");
     expect(TUNE_MENU.find((e) => e.tune.name === "Daisy Bell")!.group).toBe("Songs in English");
+    expect(TUNE_MENU.find((e) => e.tune.id === arabicSong.id)!.group).toBe("Songs in Arabic");
     // under TR, a song in Han script brings its words and leaves TR lit (Speak's language too)
     sing().setTune("joyful");
     sing().setLyrics("çok güzel");
@@ -351,9 +367,11 @@ describe("Sing mode, live keys", () => {
     sing().setTune(byName("送别").id);
     expect(sing().lyrics).toBe(byName("送别").lyrics!);
     expect(sing().lang).toBe("tr");
-    // a Latin-script song sets EN; a mood brings back the player's words and TR
+    // a Latin-script song sets EN; Arabic sets AR; a mood brings back the player's words and TR
     sing().setTune(byName("Daisy Bell").id);
     expect(sing().lang).toBe("en");
+    sing().setTune(arabicSong.id);
+    expect(sing().lang).toBe("ar");
     sing().setTune("joyful");
     expect(sing().lyrics).toBe("çok güzel");
     expect(sing().lang).toBe("tr");

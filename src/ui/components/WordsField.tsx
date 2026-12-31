@@ -33,6 +33,7 @@ export function WordsField(props: { value: string; onChange: (v: string) => void
         rows={1}
         spellCheck={props.spellCheck}
         lang={props.lang}
+        dir="auto"
         aria-label={props.label}
         placeholder={props.placeholder}
         title={props.title}

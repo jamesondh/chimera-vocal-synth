@@ -20,6 +20,7 @@ export type SongLang = Lang | "zh" | "ja" | "ko" | "ru";
  * catalog gets a line here; a test fails until it has one.
  */
 export const SONG_LANG: Readonly<Record<string, SongLang>> = {
+  "Sawt Safir \u2014 Rhythmic Recitation": "ar",
   "Daisy Bell": "en",
   "Ночной ветер": "ru",
   "さくら さくら": "ja",
@@ -27,7 +28,7 @@ export const SONG_LANG: Readonly<Record<string, SongLang>> = {
 };
 
 /** the languages EN/TR/ES/FI chooses between (a Lang added to the engine must be added here too) */
-const LATIN: Record<Lang, true> = { en: true, tr: true, es: true, fi: true };
+const LATIN: Record<Exclude<Lang, "ar">, true> = { en: true, tr: true, es: true, fi: true };
 
 /** whether a song's language is one EN/TR/ES/FI chooses (picking the song sets it) */
 export const isLatin = (l: SongLang | undefined): l is Lang => l !== undefined && Object.hasOwn(LATIN, l);
@@ -43,6 +44,70 @@ export interface Tune {
   /** a demo song's language (a mood has none: it takes words in any) */
   lang?: SongLang;
 }
+
+export const SAWT_SAFIR_AL_BULBUL_ID = "sawt-safir-al-bulbul";
+
+// Text from al-Itlīdī's collection; wording and vowel marks are adapted for this demo.
+export const SAWT_SAFIR_AL_BULBUL_LYRICS = [
+  "صَوْتُ صَفِيرِ الْبُلْبُلِ",
+  "هَيَّجَ قَلْبِيَ الثَّمِلَ",
+  "الْمَاءُ وَالزَّهْرُ مَعًا",
+  "مَعَ زَهْرِ لَحْظِ الْمُقَلِ",
+  "وَأَنْتَ يَا سَيِّدَ لِي",
+  "وَسَيِّدِي وَمَوْلَى لِي",
+  "فَكَمْ فَكَمْ تَيَّمَنِي",
+  "غُزَيِّلٌ عَقِيقَلِي",
+  "قَطَّفْتُهُ مِنْ وَجْنَةٍ",
+  "مِنْ لَثْمِ وَرْدِ الْخَجَلِ",
+  "فَقَالَ لَا لَا لَا لَا لَا",
+  "وَقَدْ غَدَا مُهَرْوِلِي",
+  "وَالْخَوْدُ مَالَتْ طَرَبًا",
+  "مِنْ فِعْلِ هَذَا الرَّجُلِ",
+  "فَوَلْوَلَتْ وَوَلْوَلَتْ",
+  "وَلِي وَلِي يَا وَيْلِي",
+  "فَقُلْتُ لَا تُوَلْوِلِي",
+  "وَبَيْنِي اللُّؤْلُؤُ لِي",
+  "قَالَتْ لَهُ حِينَ كَذَا",
+  "اِنْهَضْ وَجِدَّ بِالنَّقْلِ",
+  "وَفِتْيَةٍ سَقَوْنَنِي",
+  "قَهْوَةً كَالْعَسَلِ لِي",
+  "شَمِمْتُهَا بِأَنْفِي",
+  "أَزْكَى مِنَ الْقَرَنْفُلِ",
+  "فِي وَسَطِ بُسْتَانٍ حُلِي",
+  "بِالزَّهْرِ وَالسُّرُورِ لِي",
+  "وَالْعُودُ دَنْدَنَ دَنَا لِي",
+  "وَالطَّبْلُ طَبْطَبَ طَبْ لِي",
+  "طَبْ طَبْطَبْ طَبْ طَبْطَبْ",
+  "طَبْ طَبْطَبْ طَبْطَبْ طَبْ لِي",
+  "وَالسَّقْفُ سَقْ سَقْ سَقْ لِي",
+  "وَالرَّقْصُ قَدْ طَابَ إِلَيَّ",
+  "شَوَى شَوَى وَشَاهِشْ",
+  "عَلَى وَرَقِ سَفَرْجَلِ",
+  "وَغَرَّدَ الْقُمْرِيُّ يَصِيحُ",
+  "مَلَلٌ فِي مَلَلِ",
+  "وَلَوْ تَرَانِي رَاكِبًا",
+  "عَلَى حِمَارٍ أَهْزَلِ",
+  "يَمْشِي عَلَى ثَلَاثَةٍ",
+  "كَمَشْيَةِ الْعَرَنْجَلِ",
+  "وَالنَّاسُ تَرْجُمُ جَمَلِي",
+  "فِي السُّوقِ بِالْقَلْقَلِ",
+  "وَالْكُلُّ كَعْكَعَ كَعْكَعَ",
+  "خَلْفِي وَمِنْ حَوْلِي",
+  "لَكِنْ مَشَيْتُ هَارِبًا",
+  "مِنْ خَشْيَةِ الْعَقَنْقَلِ",
+  "إِلَى لِقَاءِ مَلِكٍ",
+  "مُعَظَّمٍ مُبَجَّلِ",
+  "يَأْمُرُ لِي بِخِلْعَةٍ",
+  "حَمْرَاءَ كَالدَّمِ دَمْلِي",
+  "أَجُرُّ فِيهَا مَاشِيًا",
+  "مُبَغْدَدًا لِلذَّيْلِ",
+  "أَنَا الْأَدِيبُ الْأَلْمَعِيُّ مِنْ",
+  "حَيِّ أَرْضِ الْمَوْصِلِ",
+  "نَظَمْتُ قِطَعًا زُخْرِفَتْ",
+  "أَيَعْجَزُ عَنْهَا الْأَدَبُ لِي",
+  "أَقُولُ فِي مَطْلَعِهَا",
+  "صَوْتُ صَفِيرِ الْبُلْبُلِ",
+].join("\n");
 
 /** the demo songs the moods take their melodies from */
 const borrowed = new Set<string>();
@@ -114,8 +179,9 @@ const MOODS: Tune[] = [
   fromDemo("twinkle", "Twinkle, twinkle", "Twinkle, twinkle", [7, 7]),
 ];
 
+
 /** every other demo song as written: one phrase, its own words (a song added to the engine's catalog shows up here) */
-const SONGS: Tune[] = DEMO_SONGS.filter((d) => !borrowed.has(d.name)).map((d) => ({
+const SONGS: Tune[] = [...DEMO_SONGS.filter((d) => !borrowed.has(d.name)).map((d) => ({
   id: `song:${d.name}`,
   name: d.name,
   bpm: d.bpm,
@@ -123,7 +189,20 @@ const SONGS: Tune[] = DEMO_SONGS.filter((d) => !borrowed.has(d.name)).map((d) =>
   phrases: [d.notes.map(([m, b]): [number, number] => [m, b])],
   lyrics: d.lyrics,
   lang: SONG_LANG[d.name],
-}));
+})), {
+    id: SAWT_SAFIR_AL_BULBUL_ID,
+    name: "Sawt Safir — Rhythmic Recitation",
+    bpm: 108,
+    octave: { male: -1, female: 0, child: 0 },
+    phrases: [
+      [[67, 0.5], [67, 0.5], [69, 0.5], [67, 0.5], [71, 0.5], [69, 0.5], [67, 0.5], [65, 1.5]],
+      [[65, 0.5], [67, 0.5], [69, 0.5], [71, 0.5], [69, 0.5], [67, 0.5], [65, 0.5], [62, 1.5]],
+      [[69, 0.5], [69, 0.5], [71, 0.5], [69, 0.5], [72, 0.5], [71, 0.5], [69, 0.5], [67, 1.5]],
+      [[67, 0.5], [69, 0.5], [71, 0.5], [72, 0.5], [71, 0.5], [69, 0.5], [67, 0.5], [65, 1.5]],
+    ],
+    lyrics: SAWT_SAFIR_AL_BULBUL_LYRICS,
+    lang: "ar",
+  }];
 
 export const TUNES: readonly Tune[] = [...MOODS, ...SONGS];
 
@@ -133,6 +212,7 @@ const LANG_NAMES: Record<SongLang, string> = {
   tr: "Turkish",
   es: "Spanish",
   fi: "Finnish",
+  ar: "Arabic",
   zh: "Mandarin",
   ja: "Japanese",
   ko: "Korean",

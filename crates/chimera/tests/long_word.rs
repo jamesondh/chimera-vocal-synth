@@ -3,6 +3,12 @@
 //! n²/2 steps: "ba" × 50 000 typed into Speak froze the page. The 200 000 letters here took 4.7 s
 //! before the fix and 0.01 s after (one desktop core, the test profile).
 use chimera::phonetics::Segment;
+use chimera::phonetics::arabic;
+use chimera::phonetics::english::EnglishG2P;
+use chimera::phonetics::mandarin::MandarinLexicon;
+use chimera::phonetics::speak;
+use chimera::phonetics::spanish::SpanishG2P;
+use chimera::phonetics::syllables::Lang;
 use chimera::phonetics::durations::{SegInfo, klatt_durations};
 use chimera::phonetics::syllables::{FrontEnd, SyllableLang, syllabify_segments_lang};
 use chimera::phonetics::{russian, turkish};
@@ -93,4 +99,22 @@ fn russian_voicing_skips_a_long_run_of_glides() {
         assert_eq!(sounds.len(), 100_003);
         sounds.len()
     });
+}
+
+/// Arabic's wa?l noun check and doubled weak-letter ending check stay bounded per letter in Speak.
+#[test]
+fn long_arabic_wasl_and_doubled_ya_words_are_linear_in_speak() {
+    let g2p = EnglishG2P::default();
+    let es = SpanishG2P::new();
+    let zh = MandarinLexicon::default();
+    for (name, typed) in [
+        ("wa?l noun", "\u{0627}\u{0628}".repeat(16_000)),
+        ("doubled y??", "\u{0628}\u{064A}\u{0651}".repeat(16_000)),
+    ] {
+        read_fast(name, typed.chars().count(), || {
+            speak::to_phrases(&typed, Lang::Ar, &g2p, &es, &zh).iter().map(|p| p.segments.len()).sum()
+        });
+    }
+    // Keep the direct reader covered too: Speak and Sing share this parse.
+    read_fast("Arabic wa?l word in Sing", 32_000, || arabic::word_segments(&"\u{0627}\u{0628}".repeat(16_000), Default::default()).len());
 }
