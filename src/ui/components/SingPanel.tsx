@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { inPlugin } from "../../audio/pluginBridge.ts";
 import { useStore } from "../store.ts";
-import { useSing, playTune, stopSinging, soundingSyllable, sungNow, TUNES, ensureDictionary, LIVE_TUNE, onSingNoteOn } from "../singing.ts";
+import { useSing, playTune, stopSinging, soundingSyllable, sungNow, ensureDictionary, LIVE_TUNE, onSingNoteOn } from "../singing.ts";
+import { TUNE_MENU } from "../../song/tunes.ts";
 import { engine } from "../../audio/AudioEngine.ts";
-import { canRecord, Clip, recording as clipRecording } from "../../song/record.ts";
+import { canRecord, Clip, recording as face } from "../../song/record.ts";
 import { mouthWords } from "../mouthWords.ts";
 import { V } from "../colors.ts";
 import { Keys, MidiButton } from "./Keys.tsx";
@@ -13,6 +14,7 @@ import { PianoRoll } from "./PianoRoll.tsx";
 import { SpectrumView } from "./SpectrumView.tsx";
 import { Chip, Screen } from "./Screen.tsx";
 import { LangPick } from "./LangPick.tsx";
+import { WordsField } from "./WordsField.tsx";
 import { EncoderPages } from "./Encoder.tsx";
 import { noteName } from "./VoiceControls.tsx";
 import type { InfoFn } from "./AnatomyView.tsx";
@@ -40,6 +42,24 @@ export const singInfo: InfoFn = (_m, _f, tele) => {
   return out;
 };
 
+/** The syllables keep two rows, however many there are: the marked one's row goes to the top when it's out of sight, so the next is in view too. */
+function showMarked(list: HTMLElement) {
+  const box = list.getBoundingClientRect();
+  const mark = list.querySelector(".syl.now, .syl.next")?.getBoundingClientRect();
+  if (mark && (mark.top < box.top || mark.bottom > box.bottom)) list.scrollTop += mark.top - box.top;
+}
+
+/** The arrow keys, Home and End move the focus along the syllables. */
+function moveAlong(e: KeyboardEvent<HTMLElement>) {
+  const all = [...e.currentTarget.querySelectorAll<HTMLElement>(".syl")];
+  const i = all.indexOf(e.target as HTMLElement);
+  const to = { ArrowLeft: i - 1, ArrowRight: i + 1, Home: 0, End: all.length - 1 }[e.key];
+  if (i < 0 || to === undefined) return;
+  e.preventDefault();
+  all[to]?.focus();
+}
+
+/** The words to sing, and the syllables they become. */
 function Lyrics() {
   const lyrics = useSing((s) => s.lyrics);
   const lang = useSing((s) => s.lang);
@@ -51,39 +71,55 @@ function Lyrics() {
   const setCursor = useSing((s) => s.setCursor);
   const at = demo ? sungAt : -1;
   const done = demo ? sungAt : cursor;
+  const list = useRef<HTMLDivElement>(null);
+  useEffect(() => showMarked(list.current!), [demo, done, syllables]);
+  useEffect(() => {
+    // another width breaks the rows elsewhere (a phone turned on its side)
+    const ro = new ResizeObserver(() => showMarked(list.current!));
+    ro.observe(list.current!);
+    return () => ro.disconnect();
+  }, []);
+  // one stop for Tab, so Sing is one press past the syllables however many there are: the marked
+  // one, or the one with the focus while there is one
+  const [focused, setFocused] = useState<number | null>(null);
+  const stop = focused ?? Math.min(Math.max(done, 0), syllables.length - 1);
   return (
     <div className="lyrics">
-      <textarea
+      <WordsField
         value={lyrics}
-        onChange={(e) => setLyrics(e.target.value)}
-        onKeyDown={(e) => e.stopPropagation()}
-        rows={Math.min(4, lyrics.split("\n").length)}
+        onChange={setLyrics}
         lang={lang}
-        aria-label="Lyrics to sing"
+        label="Lyrics to sing"
         placeholder="Type the words to sing"
         title="Sing sings these words to the tune, a line to each of its phrases. Each key sings the next syllable; hold a key while you press the next one to sing legato. A lone “-” between words holds a vowel over several notes; hyphens split a word your way (“ti-ger”)."
       />
-      <div className="syllables" role="group" aria-label="Syllables. Each note sings the marked one; choose another to start there.">
-        {syllables.map((s, i) => (
-          <span key={i} className={`syl-wrap${s.wordEnd ? " word-end" : ""}`}>
-            <button
-              className={`syl${!demo && i === cursor ? " next" : ""}${i === at ? " now" : ""}${i < done ? " sung" : ""}${s.melisma ? " held" : ""}`}
-              onClick={() => setCursor(i)}
-              aria-current={!demo && i === cursor ? "step" : undefined}
-              title={s.melisma ? "Held vowel: carries the previous syllable onto this note" : `Sing from “${s.text}”`}
-            >
-              {s.text}
-            </button>
-            {s.phraseEnd && (
-              <span className="breath-mark" aria-label="breath">
-                ’
-              </span>
-            )}
-          </span>
-        ))}
-        {!syllables.length && <span className="dim">No words: the keys sing “ah”.</span>}
-        <Chip toggle={false} className="from-start" onClick={() => setCursor(0)} disabled={cursor === 0 && !demo}>
-          From the start
+      <div className="syl-rows">
+        <div ref={list} className="syllables" role="toolbar" onKeyDown={moveAlong} aria-label="Syllables. Each note sings the marked one; choose another to start there.">
+          {syllables.map((s, i) => (
+            <span key={i} className={`syl-wrap${s.wordEnd ? " word-end" : ""}`}>
+              <button
+                className={`syl${!demo && i === cursor ? " next" : ""}${i === at ? " now" : ""}${i < done ? " sung" : ""}${s.melisma ? " held" : ""}`}
+                tabIndex={i === stop ? 0 : -1}
+                onFocus={() => setFocused(i)}
+                onBlur={() => setFocused(null)}
+                onClick={() => setCursor(i)}
+                aria-current={!demo && i === cursor ? "step" : undefined}
+                title={s.melisma ? "Held vowel: carries the previous syllable onto this note" : `Sing from “${s.text}”`}
+              >
+                {s.text}
+              </button>
+              {s.phraseEnd && (
+                <span className="breath-mark" aria-label="breath">
+                  ’
+                </span>
+              )}
+            </span>
+          ))}
+          {!syllables.length && <span className="dim">No words: the keys sing “ah”.</span>}
+        </div>
+        {/* beside the rows, not at their end: that scrolls out of reach in a long song */}
+        <Chip toggle={false} className="to-start" onClick={() => setCursor(0)} disabled={cursor === 0 && !demo} aria-label="From the start" title="From the start">
+          <span className="start-icon" aria-hidden="true" />
         </Chip>
       </div>
     </div>
@@ -94,7 +130,9 @@ function Lyrics() {
 function LyricsLang() {
   const lang = useSing((s) => s.lang);
   const setLang = useSing((s) => s.setLang);
-  return <LangPick value={lang} onChange={setLang} />;
+  const dialect = useSing((s) => s.dialect);
+  const setDialect = useSing((s) => s.setDialect);
+  return <LangPick value={lang} onChange={setLang} dialect={dialect} onDialectChange={setDialect} />;
 }
 
 function SongControls() {
@@ -115,7 +153,7 @@ function SongControls() {
         {
           name: "Song",
           encoders: [
-            { label: "Vibrato", value: vibrato, min: 0, max: 80, onChange: (v) => setVibrato(Math.round(v)), format: (v) => ({ value: String(Math.round(v)), unit: "cents" }) },
+            { label: "Vibrato", value: vibrato, min: 0, max: 80, step: 1, onChange: (v) => setVibrato(Math.round(v)), format: (v) => ({ value: String(Math.round(v)), unit: "cents" }) },
             { label: "Rate", value: source.vibratoRate, min: 3.5, max: 7.5, onChange: (v) => setSource({ vibratoRate: v }), format: (v) => ({ value: v.toFixed(1), unit: "Hz" }) },
             { label: "Breathy", value: source.breathiness, min: 0, max: 1, onChange: (v) => setSource({ breathiness: v }), format: (v) => ({ value: String(Math.round(v * 100)), unit: "%" }) },
             // the singer's ring narrows the tube just above the folds, adding the bright band near 3 kHz
@@ -129,8 +167,8 @@ function SongControls() {
               {
                 name: "Tune",
                 encoders: [
-                  { label: "Tempo", value: tempo, min: 0.5, max: 1.5, onChange: (v: number) => setTempo(Math.round(v * 20) / 20), format: (v: number) => ({ value: String(Math.round(v * 100)), unit: "%" }) },
-                  { label: "Key", value: key, min: -12, max: 12, onChange: (v: number) => setKey(Math.round(v)), format: (v: number) => ({ value: (v > 0.5 ? "+" : "") + String(Math.round(v)), unit: "semitones" }) },
+                  { label: "Tempo", value: tempo, min: 0.5, max: 1.5, step: 0.05, onChange: (v: number) => setTempo(Math.round(v * 20) / 20), format: (v: number) => ({ value: String(Math.round(v * 100)), unit: "%" }) },
+                  { label: "Key", value: key, min: -12, max: 12, step: 1, onChange: (v: number) => setKey(Math.round(v)), format: (v: number) => ({ value: (v > 0.5 ? "+" : "") + String(Math.round(v)), unit: "semitones" }) },
                 ],
               },
             ]),
@@ -143,13 +181,21 @@ function SongControls() {
   );
 }
 
-type LiveRec = "idle" | "arming" | "armed" | "recording";
+/** Live's Record video: the audio getting ready, waiting for the first note, recording */
+type LiveTake = "idle" | "arming" | "armed" | "recording";
+
+/** the face screen's canvas (another one when 2D/3D is toggled) */
+const faceCanvas = () => document.querySelector<HTMLCanvasElement>(".screen.left canvas");
+
+/** two frames drawn: the face has had time to leave out its readouts */
+const redrawn = () => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())));
 
 /**
  * Sing's main button: sing the lyrics to the chosen tune, or stop. A song getting ready (audio
  * starting, the dictionary loading) counts as playing: Stop cancels it, and choosing another tune
  * replaces it. Record video sings it again into a clip of the face screen (Share and Save once it's done).
- * Choosing Live turns the main button into live video recording for on-screen keys, computer keys, or MIDI.
+ * With Live chosen the button is Record video: it waits for the first note of the player's own (the
+ * keys here, the computer's or MIDI) and records until Stop.
  */
 function SingActions() {
   const start = useStore((s) => s.start);
@@ -158,42 +204,55 @@ function SingActions() {
   const setTune = useSing((s) => s.setTune);
   const [pending, setPending] = useState(false);
   const [recording, setRecording] = useState(false);
-  const [liveRec, setLiveRecState] = useState<LiveRec>("idle");
-  const liveRecRef = useRef<LiveRec>("idle");
-  const setLiveRec = (next: LiveRec) => {
-    liveRecRef.current = next;
-    setLiveRecState(next);
+  const [live, setLiveState] = useState<LiveTake>("idle");
+  /** `live`, read by notes as they start: a chord's second note comes before the next render */
+  const liveNow = useRef<LiveTake>("idle");
+  const setLive = (next: LiveTake) => {
+    liveNow.current = next;
+    setLiveState(next);
   };
   const [clip, setClip] = useState<{ file: File; url: string } | null>(null);
+  /** the last recording was lost: said where its Share and Save would be */
+  const [failed, setFailed] = useState(false);
   /** bumped by every start and stop: a start still waiting no longer counts */
   const request = useRef(0);
   /** bumped by every Record video: a clip still being finished for an earlier one isn't offered */
   const take = useRef(0);
-  /** take number belonging to the active live recording */
-  const liveTake = useRef(0);
   /** the clip recording now, if any (one at a time) */
   const recorder = useRef<Clip | null>(null);
-
-  const liveMode = tune === LIVE_TUNE;
-  const tuneOptions = [{ value: LIVE_TUNE, label: "Live" }, ...TUNES.map((t) => ({ value: t.id, label: t.name }))];
-
   // the audio must be running: if it failed to start, nothing is planned and the error shows
   const ready = async () => {
     await start();
     if (!useStore.getState().started) throw new Error("no audio");
   };
   const drop = () => {
-    clipRecording.armed = false;
+    face.armed = false;
     recorder.current?.cancel();
     recorder.current = null;
     setRecording(false);
-    setLiveRec("idle");
+    setLive("idle");
+  };
+  const lose = (e: unknown) => {
+    console.warn("Record video:", e);
+    drop();
+    setFailed(true);
+  };
+  /** stop recording, and offer the clip */
+  const finish = (c: Clip, name: string) => {
+    const k = take.current;
+    recorder.current = null;
+    c.stop(name)
+      .then((file) => take.current === k && setClip({ file, url: URL.createObjectURL(file) }))
+      .catch((e) => take.current === k && lose(e));
   };
   // the clip's life is the tune's run: it starts as the tune is sent (never for a start that was
   // cancelled), is saved when it's sung to the end, and goes when it's stopped from anywhere
   const sing = (id: string, record = false) => {
     const n = ++request.current;
-    const k = record ? ++take.current : take.current;
+    if (record) {
+      take.current++;
+      setFailed(false);
+    }
     drop();
     setPending(true);
     let mine: Clip | null = null;
@@ -201,21 +260,22 @@ function SingActions() {
       ? {}
       : {
           onStart: () => {
-            const face = () => document.querySelector<HTMLCanvasElement>(".screen.left canvas");
             const audio = engine.recordStream();
-            if (n !== request.current || !face() || !audio) throw new Error("not recording");
-            mine = recorder.current = new Clip(face, audio);
+            if (n !== request.current || !faceCanvas() || !audio) throw new Error("not recording");
+            try {
+              mine = recorder.current = new Clip(faceCanvas, audio);
+            } catch (e) {
+              lose(e);
+              throw e;
+            }
             setRecording(true);
             setClip(null);
           },
           onEnd: () => {
             const c = mine;
             if (!c || recorder.current !== c) return;
-            recorder.current = null;
             setRecording(false);
-            c.stop(`chimera-${id}`)
-              .then((file) => take.current === k && setClip({ file, url: URL.createObjectURL(file) }))
-              .catch((e) => console.warn("Record video:", e));
+            finish(c, `chimera-${id}`);
           },
           onStop: () => {
             if (mine && recorder.current === mine) drop();
@@ -223,7 +283,7 @@ function SingActions() {
         };
     // a clip waits for the last sound (the song this one replaces) to die away, or it opens on its tail
     const go = record ? async () => (await ready(), await engine.quiet()) : ready;
-    playTune(id, useStore.getState().body, go, hooks)
+    playTune(id, useStore.getState().body, go, hooks, useStore.getState().register)
       .catch(() => {})
       .finally(() => request.current === n && setPending(false));
   };
@@ -234,132 +294,86 @@ function SingActions() {
     drop();
   };
   const armLive = () => {
-    if (!canRecord()) return;
     const n = ++request.current;
-    const k = ++take.current;
-    liveTake.current = k;
+    take.current++;
     drop();
     stopSinging();
-    useSing.getState().setCursor(0);
     setClip(null);
-    ensureDictionary();
-    if (useStore.getState().started && engine.level() < 0.003 && engine.recordStream()) {
-      clipRecording.armed = true;
-      setLiveRec("armed");
-      return;
-    }
-    setLiveRec("arming");
-    void (async () => {
-      try {
-        await ready();
-        if (engine.level() >= 0.003) await engine.quiet();
-      } catch {
-        if (request.current === n) drop();
-        return;
-      }
-      if (request.current !== n) return;
-      if (!engine.recordStream()) {
-        drop();
-        return;
-      }
-      clipRecording.armed = true;
-      setLiveRec("armed");
-    })();
-  };
-  const startLiveClip = () => {
-    const state = liveRecRef.current;
-    if (state !== "armed" && !(state === "arming" && useStore.getState().started)) return;
-    if (state === "arming") request.current++;
-    const face = () => document.querySelector<HTMLCanvasElement>(".screen.left canvas");
-    const audio = engine.recordStream();
-    if (!face() || !audio) {
-      drop();
-      return;
-    }
-    const k = liveTake.current;
-    // disarm synchronously before constructing Clip so chord notes cannot spawn two recorders
-    liveRecRef.current = "recording";
-    let c: Clip;
-    try {
-      c = new Clip(face, audio, () => {
-        if (recorder.current === c) {
-          recorder.current = null;
-          setLiveRec("idle");
-        }
-      });
-    } catch (e) {
-      console.warn("Record video:", e);
-      drop();
-      return;
-    } finally {
-      clipRecording.armed = false;
-    }
-    if (liveTake.current !== k) {
-      c.cancel();
-      return;
-    }
-    recorder.current = c;
-    setLiveRec("recording");
+    setFailed(false);
+    // the face leaves out its readouts from here, so the first frame has none. A note played before
+    // it has, or over the last song's tail, sounds but doesn't start the clip
+    face.armed = true;
+    setLive("arming");
+    ready()
+      .then(() => Promise.all([engine.quiet(), redrawn()]))
+      .then(() => {
+        if (request.current !== n) return;
+        useSing.getState().setCursor(0);
+        setLive("armed");
+      })
+      .catch(() => request.current === n && drop());
   };
   const finishLive = () => {
     const c = recorder.current;
-    if (!c || liveRecRef.current !== "recording") return;
-    const k = liveTake.current;
-    request.current++;
-    recorder.current = null;
-    setLiveRec("idle");
+    if (liveNow.current !== "recording" || !c) return;
+    setLive("idle");
     stopSinging();
-    c.stop("chimera-live")
-      .then((file) => take.current === k && setClip({ file, url: URL.createObjectURL(file) }))
-      .catch((e) => console.warn("Record video:", e));
+    finish(c, "chimera-live");
   };
   const cancelLive = () => {
     request.current++;
     take.current++;
     drop();
   };
-  useEffect(() => onSingNoteOn(() => startLiveClip()), []);
   useEffect(
     () =>
-      engine.onRebuilt(() => {
-        if (liveRecRef.current !== "idle") cancelLive();
+      onSingNoteOn(() => {
+        if (liveNow.current !== "armed") return;
+        try {
+          const audio = engine.recordStream();
+          if (!faceCanvas() || !audio) throw new Error("no picture or sound to record");
+          const c: Clip = new Clip(faceCanvas, audio, () => recorder.current === c && lose("the recorder stopped by itself"));
+          recorder.current = c;
+          face.armed = false;
+          setLive("recording");
+        } catch (e) {
+          lose(e);
+        }
       }),
     [],
   );
+  // the audio rebuilt for a slow device: the clip listens to the old graph, so it ends with what it has
+  useEffect(() => engine.onRebuilt(finishLive), []);
   useEffect(() => () => void (clip && URL.revokeObjectURL(clip.url)), [clip]);
   // leaving Sing: nothing still starting may begin a clip, and one recording goes
   useEffect(
     () => () => {
       request.current++;
       take.current++;
-      clipRecording.armed = false;
-      liveRecRef.current = "idle";
+      face.armed = false;
+      liveNow.current = "idle";
       recorder.current?.cancel();
       recorder.current = null;
     },
     [],
   );
-  const liveWaiting = liveRec === "arming" || liveRec === "armed";
-  const liveRecording = liveRec === "recording";
+  const isLive = tune === LIVE_TUNE;
   const press = () => {
-    if (liveMode) {
-      if (liveRecording) finishLive();
-      else if (liveRec === "idle") armLive();
-      return;
-    }
-    if (playing || pending) stop();
-    else sing(tune);
+    if (!isLive) return playing || pending ? stop() : sing(tune);
+    if (live === "recording") finishLive();
+    else if (live === "idle" && canRecord()) armLive();
   };
   const share = clip && typeof navigator.canShare === "function" && navigator.canShare({ files: [clip.file] });
   return (
-    <ActionBar label="Song" onSpace={press}>
-      {liveMode ? (
+    <ActionBar label="Song" onSpace={press} above={<Lyrics />}>
+      {isLive ? (
         <PrimaryButton
+          className="take"
           label="Record video"
           icon="breath"
-          playing={liveRecording}
-          busy={!canRecord() ? "Live" : liveWaiting ? "Play a note…" : null}
-          title={liveRecording ? "Stop and finish this video clip" : "Wait for your first note, then record the face into a video"}
+          playing={live === "recording"}
+          busy={{ idle: null, arming: "Starting…", armed: "Play a note…", recording: null }[live]}
+          title={live === "recording" ? "Stop and finish the video" : "Records the face into a video from the first note you play"}
           onClick={press}
         />
       ) : (
@@ -369,26 +383,24 @@ function SingActions() {
         label="Tune"
         icon="note"
         value={tune}
-        options={tuneOptions}
+        // Live is there to record: a browser that can't has no use for it
+        options={[...(canRecord() ? [{ value: LIVE_TUNE, label: "Live" }] : []), ...TUNE_MENU.map(({ tune: t, group }) => ({ value: t.id, label: t.name, group }))]}
         onChange={(id) => {
-          if (id === LIVE_TUNE) {
-            stop();
-            setTune(id);
-            return;
-          }
-          if (liveRecRef.current !== "idle") cancelLive();
+          if (isLive) cancelLive();
+          if (id === LIVE_TUNE) stop();
           setTune(id);
-          if ((playing || pending) && !recording) sing(id);
+          if (id !== LIVE_TUNE && (playing || pending) && !recording) sing(id);
         }}
       />
-      {!liveMode && canRecord() && (
-        <Chip toggle={false} onClick={() => (recording ? stop() : sing(tune, true))} title="Sing it again and record the face into a video">
-          {recording ? "Cancel" : "Record video"}
+      {/* there before there's anything to cancel, or the keys would move as the player reaches for them */}
+      {isLive && (live !== "idle" || !clip) && (
+        <Chip toggle={false} className="cancel" onClick={cancelLive} disabled={live === "idle"} title="Throw this recording away">
+          Cancel
         </Chip>
       )}
-      {liveMode && (liveWaiting || liveRecording) && (
-        <Chip toggle={false} onClick={cancelLive} title="Discard this recording">
-          Cancel
+      {!isLive && canRecord() && (
+        <Chip toggle={false} onClick={() => (recording ? stop() : sing(tune, true))} title="Sing it again and record the face into a video">
+          {recording ? "Cancel" : "Record video"}
         </Chip>
       )}
       {clip && share && (
@@ -401,11 +413,17 @@ function SingActions() {
           Save
         </a>
       )}
+      {failed && (
+        <span className="act-error" role="status">
+          The recording failed. Try again.
+        </span>
+      )}
+      <LyricsLang />
     </ActionBar>
   );
 }
 
-/** Sing mode's right column: the song button, the pitch roll, the lyrics, the spectrum with the ring, the song voice, the keys. */
+/** Sing mode's right column: the lyrics and the button that sings them, the pitch roll, the spectrum with the ring, the song voice, the keys. */
 export function SingRight() {
   // the pronouncing dictionary for the lyrics: here rather than on the mode switch, since the app
   // opens on Sing without one
@@ -414,15 +432,18 @@ export function SingRight() {
   const next = useSing((s) => (s.playing ? null : (s.syllables[s.cursor]?.text ?? null)));
   return (
     <div className="right right-sing">
-      {/* the plugin sings what the host plays: no tunes to sing or record */}
-      {!inPlugin && <SingActions />}
-      <Screen className="s-roll" title="Pitch">
+      {/* the plugin sings what the host plays: no tunes to sing or record, so the words have a screen */}
+      {inPlugin ? (
+        <Screen className="s-lyrics" title="Lyrics">
+          <Lyrics />
+        </Screen>
+      ) : (
+        <SingActions />
+      )}
+      <Screen watch className="s-roll" title="Pitch">
         <PianoRoll />
       </Screen>
-      <Screen className="s-lyrics" title="Lyrics" tools={inPlugin ? undefined : <LyricsLang />}>
-        <Lyrics />
-      </Screen>
-      <Screen className="s-spec" title="Spectrum" sub={ring ? "Ring on" : ""}>
+      <Screen watch className="s-spec" title="Spectrum" sub={ring ? "Ring on" : ""}>
         <SpectrumView ring={ring} />
       </Screen>
       <Screen className="s-voice" title="Voice">

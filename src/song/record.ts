@@ -24,7 +24,7 @@ function pickType(): string | null {
  */
 export const recording = {
   owner: null as Clip | null,
-  /** armed for a live take: the face is already clean before the first note lands */
+  /** a live recording waits for its first note: the face is clean already, or the clip opens on readouts */
   armed: false,
   get on(): boolean {
     return this.owner !== null || this.armed;
@@ -46,13 +46,14 @@ export class Clip {
   private ended!: Promise<void>;
   /** the recorder reported an error: what it holds isn't a whole clip */
   private failed = false;
-  /** true once stop() or cancel() initiated shutdown (so onFail only fires on unexpected stops) */
+  /** stop() or cancel() was called: the recorder didn't stop by itself */
   private stopping = false;
   private onFail?: () => void;
 
   /**
    * Starts recording `source()`, read every frame (the face's canvas changes when 2D/3D is
-   * toggled); throws (having let go of everything it took) if the browser can't.
+   * toggled); throws (having let go of everything it took) if the browser can't. `onFail`: the
+   * recorder stopped by itself.
    */
   constructor(source: () => HTMLCanvasElement | null, audio: MediaStream, onFail?: () => void) {
     this.type = pickType()!;
@@ -105,7 +106,6 @@ export class Clip {
   async stop(name: string): Promise<File> {
     this.stopping = true;
     cancelAnimationFrame(this.raf);
-    this.raf = 0;
     // the face screens show their measurements again now, not when the browser hands the file over
     if (recording.owner === this) recording.owner = null;
     if (this.rec.state !== "inactive") this.rec.stop();
@@ -125,7 +125,6 @@ export class Clip {
   private release(): void {
     if (recording.owner === this) recording.owner = null;
     cancelAnimationFrame(this.raf);
-    this.raf = 0;
     for (const t of this.video) t.stop();
   }
 }
