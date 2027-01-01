@@ -55,7 +55,11 @@ export function PrimaryButton(props: { label: string; playing?: boolean; busy?: 
   return (
     <button type="button" className={`act-primary${props.playing ? " on" : ""}${props.className ? " " + props.className : ""}`} onClick={props.onClick} disabled={starting || !!props.busy} title={props.title}>
       <span className={`act-icon ${props.playing ? "stop" : (props.icon ?? "play")}`} aria-hidden="true" />
-      {text}
+      {props.className === "act-call" ? (
+        <span className="call-label" data-alternate={text === props.label ? "Stop" : props.label}>
+          <span>{text}</span>
+        </span>
+      ) : text}
     </button>
   );
 }

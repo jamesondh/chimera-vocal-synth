@@ -313,6 +313,19 @@ async function run(viewport: { width: number; height: number }, tag: string) {
   // bestiary: every creature, its first call, a key in held-voice mode, and the sustain toggle
   await page.getByRole("radio", { name: "Bestiary" }).click();
   await page.waitForTimeout(300);
+  if (tag === "mobile") {
+    const calls = page.getByRole("region", { name: "Calls" });
+    const chirp = calls.getByRole("button", { name: "Chirp cascade" });
+    const layout = (button: Locator) => button.evaluate((el) =>
+      Array.from(el.parentElement!.querySelectorAll("button"), (b) => [b.offsetLeft, b.offsetTop, b.offsetWidth]));
+    const before = await layout(chirp);
+    await chirp.click();
+    const playing = await layout(calls.getByRole("button", { name: /^Stop$/ }));
+    const after = await layout(chirp);
+    if ([playing, after].some((rects) => JSON.stringify(rects) !== JSON.stringify(before))) {
+      errors.push(`[${tag}] call buttons moved during playback: ${JSON.stringify({ before, playing, after })}`);
+    }
+  }
   const names = await page.locator(".specimen-name").allTextContents();
   for (const [i, name] of names.entries()) {
     await page.locator(".specimen").nth(i).click();
