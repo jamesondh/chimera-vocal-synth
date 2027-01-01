@@ -462,7 +462,7 @@ async function main() {
         const stop = page.getByRole("button", { name: /^Stop$/ });
         if (await stop.count()) await stop.click();
         await page.locator(".lyrics textarea").fill("one two");
-        const video = page.getByRole("button", { name: /^Video$/ });
+        const video = page.getByRole("button", { name: /^Record video$/ });
         if (await video.count()) {
           await video.click();
           // a whole song, recorded in real time on a CPU-drawn WebGL: slow when the machine is busy

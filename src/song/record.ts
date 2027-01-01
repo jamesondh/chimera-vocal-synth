@@ -44,7 +44,7 @@ export class Clip {
   private video: MediaStreamTrack[] = [];
   /** settles once the recorder has stopped, however it stopped (stop(), cancel(), or a failure) */
   private ended!: Promise<void>;
-  /** the recorder reported an error: what it holds isn't a whole clip */
+  /** the recorder reported an error, or stopped by itself: what it holds isn't a whole clip */
   private failed = false;
   /** stop() or cancel() was called: the recorder didn't stop by itself */
   private stopping = false;
@@ -95,6 +95,7 @@ export class Clip {
     this.ended = new Promise((resolve) => {
       this.rec.onstop = () => {
         this.release();
+        if (!this.stopping) this.failed = true;
         resolve();
         if (!this.stopping) this.onFail?.();
       };

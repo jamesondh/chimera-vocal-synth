@@ -65,6 +65,7 @@ export class AudioEngine {
   private triedLighter = false;
   private statusListeners = new Set<() => void>();
   private rebuiltListeners = new Set<() => void>();
+  private rebuildingListeners = new Set<() => void>();
   private listeners = new Set<Listener>();
   private pendingArtic: Partial<HumanArtic> | null = null;
   private pendingTipFree: boolean | undefined;
@@ -117,7 +118,8 @@ export class AudioEngine {
 
   async start(): Promise<void> {
     if (this.ctx) {
-      await this.ctx.resume();
+      // held by the browser, it may not settle (or refuse) until a gesture it likes: see `running`
+      await Promise.race([this.ctx.resume().catch(() => {}), new Promise((r) => setTimeout(r, RESUME_WAIT_MS))]);
       return;
     }
     await this.build(FULL_RATE);
@@ -145,6 +147,7 @@ export class AudioEngine {
       throw e;
     }
     const old = this.ctx;
+    if (old) for (const l of this.rebuildingListeners) l();
     // the old engine's last telemetry mustn't read as the new one's
     if (this.node) this.node.port.onmessage = null;
     this.ctx = ctx;
@@ -263,6 +266,12 @@ export class AudioEngine {
     return () => this.rebuiltListeners.delete(l);
   }
 
+  /** Called just before a rebuild takes the old graph down: what listens to it (a clip) ends here. */
+  onRebuilding(l: () => void): () => void {
+    this.rebuildingListeners.add(l);
+    return () => this.rebuildingListeners.delete(l);
+  }
+
   /** In the plugin there's no Web Audio: the same analysers, fed with what the audio thread sends. */
   pluginAnalysers(): { feed: (samples: Float32Array) => void } {
     const slow = new SampleAnalyser(ANALYSER_SIZE, ANALYSER_SMOOTHING);
@@ -361,16 +370,18 @@ export class AudioEngine {
   /**
    * Resolves once the output has stayed below `floor` for `hold` s, or after `max` s: a clip
    * mustn't open on the tail of what was sounding (a stopped song keeps ringing for a moment).
+   * Whether it got quiet.
    */
-  async quiet(floor = 0.003, hold = 0.15, max = 2): Promise<void> {
+  async quiet(floor = 0.003, hold = 0.15, max = 2): Promise<boolean> {
     const t0 = performance.now();
     let since = t0;
     while (performance.now() - t0 < max * 1000) {
       const t = performance.now();
       if (this.level() >= floor) since = t;
-      else if (t - since >= hold * 1000) return;
+      else if (t - since >= hold * 1000) return true;
       await new Promise((r) => setTimeout(r, 20));
     }
+    return false;
   }
 
   onReady(l: () => void): () => void {

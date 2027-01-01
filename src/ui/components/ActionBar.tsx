@@ -6,9 +6,10 @@ import { useStore } from "../store.ts";
  * place on every tab, and the few settings that belong beside it. Its button starts the audio too
  * (there's no separate start step), and failing to start shows here, as does a device too slow
  * to run the voice in real time. Space presses it, unless the focus is in a field or on another
- * control. `above`: what the button acts on, over its row (the words, in Speak and Sing).
+ * control. `above`: what the button acts on, over its row (the words, in Speak and Sing). `error`:
+ * what went wrong with the tab's own work, under the row.
  */
-export function ActionBar(props: { label: string; onSpace: () => void; above?: ReactNode; children: ReactNode }) {
+export function ActionBar(props: { label: string; onSpace: () => void; above?: ReactNode; error?: string | null; children: ReactNode }) {
   const err = useStore((s) => s.startError);
   const overloaded = useStore((s) => s.overloaded);
   const onSpace = useRef(props.onSpace);
@@ -33,6 +34,11 @@ export function ActionBar(props: { label: string; onSpace: () => void; above?: R
         {err && (
           <p className="act-error" role="alert">
             Audio could not start: {err}. Press again to retry.
+          </p>
+        )}
+        {props.error && (
+          <p className="act-error" role="status">
+            {props.error}
           </p>
         )}
         {overloaded && (

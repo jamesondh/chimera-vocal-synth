@@ -50,7 +50,7 @@ interface SingState {
   cursor: number;
   /** vibrato depth on held vowels (cents) */
   vibrato: number;
-  /** the tune Sing sings the words to (a TUNES id) */
+  /** the tune Sing sings the words to (a TUNES id, or LIVE_TUNE) */
   tune: string;
   /** the tune's tempo, as a multiple of its own */
   tempo: number;
@@ -111,8 +111,9 @@ export const DEFAULT_VIBRATO = 35;
 
 /** the player's words and their language while a demo song's are in the lyrics (kept with them: a reload would lose the player's) */
 let ownWords = atLoad.own;
-/** the last tune chosen that isn't Live: what the next visit opens on */
-let lastTune = atLoad.tune;
+/** what the next visit opens on after Live: the last tune without words of its own (Live gives the
+ *  player's words back, and a demo song would open on those) */
+let lastTune = TUNES.find((t) => t.id === atLoad.tune && t.lyrics === undefined)?.id ?? TUNES[0].id;
 
 export const useSing = create<SingState>((set, get) => ({
   lyrics: atLoad.lyrics,
@@ -184,7 +185,7 @@ export const useSing = create<SingState>((set, get) => ({
         get().setLyrics(own.lyrics);
       }
     }
-    if (id !== LIVE_TUNE) lastTune = id;
+    if (song && words === undefined) lastTune = id;
     set({ tune: id });
   },
   setTempo: (x) => set({ tempo: x }),
