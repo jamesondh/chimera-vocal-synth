@@ -387,6 +387,10 @@ const TENSE_LARYNX: f64 = 0.35;
 const TENSE_EPILARYNX: f64 = 0.6;
 const TENSE_INTO_VOWEL: f64 = 0.06;
 const TENSE_RAMP_OUT: f64 = 0.01;
+/// A breath longer than a fricative's own (Korean's lax ㅅ) takes at most this share of its vowel,
+/// past the vowel's first 80 ms (s): on a fast note it took all of it, and 사싸 lost its first vowel.
+const BREATH_SHARE: f64 = 0.25;
+const BREATH_SPARES: f64 = 0.08;
 /// glottal abduction of breathy voice: /ɦ/'s, a gap the folds still vibrate across
 const BREATHY_ABDUCTION: f64 = 0.1;
 /// how long past its release a breathy-voiced stop's folds stay apart (s), at most to the end of
@@ -699,6 +703,9 @@ fn append_timed<'a>(
         let k2 = 1.0; // abduction is body-scaled in the voice
         let tense = s.tense == Some(true) && def.voicing == Voicing::Voiceless && matches!(def.manner, Manner::Stop | Manner::Affricate | Manner::Fricative);
         let mut voiced_again = t1; // when the folds are back, after an aspirated release
+        // the end of the vowel this consonant begins, past a glide (뼈); of whatever comes next if it's no vowel
+        let glides = segs[i + 1..].iter().take_while(|n| n.def.as_ref().is_some_and(|d| d.manner == Manner::Approximant)).count();
+        let sung_to = times.get(i + 1 + glides).or(times.get(i + 1)).map_or(f64::MAX, |n| n.t1);
         if def.glottal == Some(Glottal::Open) {
             // the folds close 10 ms before the span's end: with the lungs' port fixed, /h/ is 4-5 dB louder and MFA
             // reads it about that much longer than the speakers' (hill-climb log, experiment 32)
@@ -746,16 +753,18 @@ fn append_timed<'a>(
             } else {
                 // the folds close 5 ms after the constriction opens, on a 30 ms ramp: the voice
                 // comes back FRICATIVE_VOICE_LAG after it, an [h] in between. A front end's `vot`
-                // moves that by the difference
-                let (end, ramp_out) = if tense { (t1, TENSE_RAMP_OUT) } else { (t1 + 0.005 + s.vot.map_or(0.0, |v| v - FRICATIVE_VOICE_LAG), 0.03) };
-                // They open 15 ms before the constriction's span, which a front end that sets `vot` moves
-                // later by FRICATIVE_OPEN_DELAY: the voice then stops as the constriction forms, not
+                // moves that by the difference, a longer one only as far as the vowel has room
+                let longer = s.vot.map_or(0.0, |v| js_min(v - FRICATIVE_VOICE_LAG, js_max(0.0, BREATH_SHARE * (sung_to - t1 - BREATH_SPARES))));
+                let (end, ramp_out) = if tense { (t1, TENSE_RAMP_OUT) } else { (t1 + 0.005 + longer, 0.03) };
+                // They open 15 ms before the constriction's span, which an f with a `vot` moves
+                // later by FRICATIVE_OPEN_DELAY (a sibilant is louder than the [h], and after a rest
+                // the delay let the voice sound before it): the voice then stops as the constriction forms, not
                 // while the tract is still open behind it (another [h]). A gesture is at full
                 // strength at its t0 and ramps in before it, so with the delay they are fully open by
                 // the consonant's end at the latest: a short one (a fast sung note) takes less of the
                 // delay, its folds opening over its last `ramp`, not peaking before it starts
                 let (ramp, early) = (0.03, t0 - 0.015);
-                let on = if s.vot.is_some() { js_min(early + FRICATIVE_OPEN_DELAY, t1) } else { early };
+                let on = if s.vot.is_some() && def.ipa == "f" { js_min(early + FRICATIVE_OPEN_DELAY, t1) } else { early };
                 gestures.push(Gesture::new(on, js_max(js_max(t0 + 0.01, on + 0.01), end), ramp, ramp_out, 6.0, one(ControlKey::ABDUCTION, 0.3)).label("voiceless"));
             }
         } else if def.ipa == "ð" && def.manner == Manner::Stop {
@@ -778,7 +787,7 @@ fn append_timed<'a>(
         // stiff and pressed
         if tense {
             let vowel = segs[i..].iter().chain(segs[..i].iter().rev()).find_map(|s| s.vowel.as_ref());
-            let until = js_min(voiced_again + TENSE_INTO_VOWEL, times.get(i + 1).map_or(f64::MAX, |n| n.t1));
+            let until = js_min(voiced_again + TENSE_INTO_VOWEL, sung_to);
             let tg = Targets::default()
                 .with(ArticKey::Larynx, vowel.and_then(|v| v.get(ArticKey::Larynx)).unwrap_or(0.0) + TENSE_LARYNX)
                 .with(ArticKey::Epilarynx, TENSE_EPILARYNX)

@@ -149,10 +149,10 @@ consumption or sums (noise sources, gestures). It retunes nothing. The checks:
     up to 4 096 frames, a command scratch area, and the telemetry block. JS re-creates its
     typed-array views whenever `memory.buffer` has changed, and copies telemetry before the
     next call.
-  - Gestures cross as fixed 304-byte little-endian records. Layout version 3 is specified in
+  - Gestures cross as fixed 312-byte little-endian records. Layout version 4 is specified in
     `crates/chimera-wasm/src/lib.rs` and mirrored by `src/wasm/wire.ts`. Each record contains
     - Eight `f64` values for t0, t1, rampIn, rampOut, strength, speed, releaseHold and tag
-    - 26 `f64` targets in `ControlKey` order, ending with `contact`, `creak`, `aspiration` and `fauces`
+    - 27 `f64` targets in `ControlKey` order, ending with `contact`, `creak`, `aspiration`, `fauces` and `press`
     - A u8 label length and 24 bytes of UTF-8
     - Seven bytes of padding
 

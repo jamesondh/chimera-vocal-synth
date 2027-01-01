@@ -6,7 +6,8 @@ use chimera::anatomy::human::ArticKey;
 use chimera::control::score::{ControlKey, Gesture, Targets};
 use chimera::phonetics::korean::word_syllables;
 use chimera::phonetics::planner::{PlanOptions, plan_utterance};
-use chimera::phonetics::{Plan, Segment};
+use chimera::phonetics::sing::{NoteOnOptions, SongOptions, SungNote, plan_note_on, plan_song};
+use chimera::phonetics::{Plan, Segment, Syllable};
 use chimera::voice::human_voice::{HumanVoice, SourcePatch};
 
 fn plan(segs: &[Segment]) -> Plan {
@@ -108,4 +109,114 @@ fn tense_alone_is_unaspirated() {
     assert_eq!(folds_back(&said(None)), folds_back(&said(Some(false))));
     let affricate = |aspirated| plan(&[Segment { tense: Some(true), aspirated, ..Segment::new("tɕ") }, Segment::new("a")]);
     assert_eq!(folds_back(&affricate(None)), folds_back(&affricate(Some(false))));
+}
+
+/// `word`'s syllables as equal notes of `beats` at `bpm`.
+fn sung(word: &str, beats: f64, bpm: f64) -> Plan {
+    let notes: Vec<SungNote> = word_syllables(word).into_iter().map(|syl| SungNote { midi: 57.0, beats, syl }).collect();
+    plan_song(&notes, &SongOptions { body: "male".into(), bpm, t0: 0.5, vibrato: 0.0, ..Default::default() })
+}
+
+fn live(block: &str) -> Vec<Gesture> {
+    let syl: Syllable = word_syllables(block).remove(0);
+    plan_note_on(&syl, 57.0, &NoteOnOptions { body: "male".into(), vibrato: 0.0, tag: 2.0, legato_from: None })
+}
+
+fn labelled<'a>(gs: &'a [Gesture], label: &str) -> Vec<&'a Gesture> {
+    gs.iter().filter(|g| g.label_str() == label).collect()
+}
+
+/// A song and a live key copy a syllable's flags segment by segment: both must keep `tense` and ㅅ's breath.
+#[test]
+fn songs_and_live_notes_press_and_breathe_alike() {
+    for gs in [|b| sung(b, 2.0, 90.0).gestures, live] {
+        for (lax, hard) in [("사", "싸"), ("가", "까"), ("벼", "뼈")] {
+            assert_eq!(labelled(&gs(hard), "tense").len(), 1, "{hard}");
+            assert_eq!(labelled(&gs(hard), "tense")[0].targets.get(ControlKey::PRESS), Some(1.0));
+            assert!(labelled(&gs(lax), "tense").is_empty(), "{lax}");
+        }
+        let folds = |b| { let all = gs(b); labelled(&all, "voiceless")[0].clone() };
+        let (lax, hard) = (folds("사"), folds("싸"));
+        assert!(lax.end() > hard.end() + 0.04);
+        // they part as early as for any s: later, and the voice sounded before a phrase's first ㅅ
+        assert_eq!(lax.t0, hard.t0);
+    }
+}
+
+/// A full breath on a fast note took the whole vowel: 사싸 lost its first one.
+#[test]
+fn a_fast_note_keeps_its_vowel_after_lax_s() {
+    let folds = |p: &Plan| labelled(&p.gestures, "voiceless").into_iter().cloned().collect::<Vec<_>>();
+    let back = |beats| { let p = sung("사싸", beats, 160.0); folds(&p)[0].end() - p.segments[0].t1 };
+    let plain = plan(&[Segment::new("s"), Segment::new("a")]);
+    let own = folds(&plain)[0].end() - plain.segments[0].t1;
+    assert!((back(0.5) - own).abs() < 0.004, "fast {} plain {own}", back(0.5));
+    assert!((back(2.0) - own - 0.025).abs() < 1e-9, "slow {}", back(2.0));
+}
+
+/// The press ended with the glide, on a fast note before the folds were back.
+#[test]
+fn a_tense_consonant_presses_past_a_glide_into_the_vowel() {
+    for word in ["뼈", "쑈", "뛰", "꽉", "아뼈아", "아쒸아"] {
+        for (beats, bpm) in [(2.0, 90.0), (0.25, 180.0)] {
+            let p = sung(word, beats, bpm);
+            let t = labelled(&p.gestures, "tense")[0];
+            let glide = p.segments.iter().position(|s| (s.t0..s.t1).contains(&t.t0)).unwrap() + 1;
+            let vowel = &p.segments[glide + 1];
+            assert!(t.t1 > vowel.t0 + 0.005 && t.t1 <= vowel.t1, "{word} at {bpm}: {} for a vowel {}-{}", t.t1, vowel.t0, vowel.t1);
+        }
+    }
+}
+
+#[test]
+fn tense_is_finite_without_a_vowel_and_ignored_on_voiced_sounds() {
+    let hard = |ipa: &str| Segment { tense: Some(true), ..Segment::new(ipa) };
+    for segs in [vec![hard("k")], vec![Segment::new("a"), hard("k")], vec![hard("s"), hard("t")]] {
+        let p = plan(&segs);
+        assert!(!tense(&p).is_empty());
+        assert!(tense(&p).iter().all(|g| g.t0.is_finite() && g.t1 >= g.t0 && g.end().is_finite()));
+    }
+    for ipa in ["ɡ", "n", "z"] {
+        assert!(tense(&plan(&[hard(ipa), Segment::new("a")])).is_empty(), "{ipa}");
+    }
+}
+
+/// Cancelled, released or played out, with the performer's edits made meanwhile: nothing of the press stays.
+#[test]
+fn nothing_of_the_press_outlives_its_note() {
+    for how in 0..3 {
+        let (mut v, mut reference) = (HumanVoice::new(48_000.0, BODY_MALE, 2), HumanVoice::new(48_000.0, BODY_MALE, 2));
+        let edit = SourcePatch { tension: Some(0.63), brightness: Some(0.4), ..Default::default() };
+        let held = if how == 1 { 30.0 } else { 0.2 };
+        v.schedule(&[Gesture { tag: Some(2.0), ..Gesture::new(0.01, held, 0.02, 0.02, 4.0, Targets::default().with(ControlKey::PRESS, 1.0)) }]);
+        v.render(&mut [0.0; 4800]);
+        v.set_source(&edit);
+        reference.set_source(&edit);
+        assert_eq!(v.glottis.params.press, 1.0);
+        match how {
+            0 => v.cancel_score(),
+            1 => v.release(2.0),
+            _ => {}
+        }
+        v.render(&mut [0.0; 9600]);
+        reference.render(&mut [0.0; 14400]);
+        let (g, own) = (v.glottis.params, reference.glottis.params);
+        assert_eq!((g.press, g.open_quotient, g.closure_sharpness, g.skew), (0.0, own.open_quotient, own.closure_sharpness, own.skew), "{how}");
+    }
+}
+
+#[test]
+fn a_pressed_note_is_the_same_whatever_the_block_size_and_holds_at_16_khz() {
+    let run = |fs: f64, chunk: usize| {
+        let mut v = HumanVoice::new(fs, BODY_MALE, 2);
+        v.schedule(&live("싸"));
+        let mut y = vec![0.0f32; (fs * 0.5) as usize];
+        for b in y.chunks_mut(chunk) {
+            v.render(b);
+        }
+        assert!(y.iter().all(|x| x.is_finite() && x.abs() <= 1.0) && y.iter().any(|x| x.abs() > 0.01));
+        y
+    };
+    assert_eq!(run(48_000.0, 127), run(48_000.0, 512));
+    run(16_000.0, 128);
 }
