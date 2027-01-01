@@ -567,12 +567,16 @@ fn the_cli_reads_spanish_lyrics_in_three_dialects() {
     assert!(std::fs::read(format!("{stem}.wav")).unwrap().starts_with(b"RIFF"));
 }
 
-/// Precomputed syllables already carry their sounds, so `lang` and `dialect` are lyrics-only.
-/// Main read neither; a file with `"lang": "ko"` (or null) renders there and must render here.
+/// Precomputed syllables carry their sounds, but their language still scopes shared-IPA planning.
+/// A null language keeps the English default; unsupported languages remain ignored for syllables.
 #[test]
-fn render_notes_reads_lang_and_dialect_only_for_lyrics() {
+fn render_notes_uses_lang_for_precomputed_syllables() {
     let syllables = serde_json::json!([{ "text": "na", "onset": [{ "ipa": "n" }], "nucleus": { "ipa": "a" }, "coda": [] }]);
-    for (name, lang) in [("ko", serde_json::json!("ko")), ("null", serde_json::Value::Null)] {
+    for (name, lang) in [
+        ("vi", serde_json::json!("vi")),
+        ("ko", serde_json::json!("ko")),
+        ("null", serde_json::Value::Null),
+    ] {
         let melody = tmp(&format!("melody-syllables-{name}.json"));
         let j = serde_json::json!({
             "bpm": 120, "t0": 0, "lang": lang, "dialect": "us",
@@ -608,7 +612,7 @@ fn syllables_flag_scan_skips_the_lyrics_argument() {
     let neutro: serde_json::Value = serde_json::from_str(&chimera(&["syllables", "caza", "es"])).unwrap();
     assert!(!neutro.to_string().contains("θ"), "{neutro}");
 
-    // a dialect applies only to Spanish; en/tr/fi ignore the flag (and its value), it is not an error
+    // a dialect applies only to Spanish; en/tr/fi/vi ignore the flag (and its value), it is not an error
     let en_with_junk: serde_json::Value =
         serde_json::from_str(&chimera(&["syllables", "caza", "en", "--dialect", "junk"])).unwrap();
     let en_plain: serde_json::Value = serde_json::from_str(&chimera(&["syllables", "caza", "en"])).unwrap();
@@ -616,6 +620,11 @@ fn syllables_flag_scan_skips_the_lyrics_argument() {
     let fi_plain: serde_json::Value = serde_json::from_str(&chimera(&["syllables", "caza", "fi"])).unwrap();
     let fi_flag: serde_json::Value = serde_json::from_str(&chimera(&["syllables", "caza", "fi", "--dialect", "castellano"])).unwrap();
     assert_eq!(fi_flag, fi_plain);
+    let vi_plain: serde_json::Value = serde_json::from_str(&chimera(&["syllables", "tiếng Việt", "vi"])).unwrap();
+    let vi_flag: serde_json::Value = serde_json::from_str(&chimera(&["syllables", "tiếng Việt", "vi", "--dialect", "castellano"])).unwrap();
+    assert_eq!(vi_flag, vi_plain);
+    assert_eq!(vi_plain[0]["nucleus"]["ipa"], "iə");
+    assert_eq!(vi_plain[0]["text"], "tiếng");
     let en_trailing: serde_json::Value = serde_json::from_str(&chimera(&["syllables", "caza", "en", "--dialect"])).unwrap();
     assert_eq!(en_trailing, en_plain);
 }

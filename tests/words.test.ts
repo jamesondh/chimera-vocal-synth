@@ -75,6 +75,19 @@ describe("word spans", () => {
     expect(words[2].t0).toBe(plan.segments.find((s) => s.ipa === "g")!.t0);
     expect(words[2].t0).toBeGreaterThan(words[1].t1 + 0.2);
   });
+
+  test("word spans use the plan language for Vietnamese-only nuclei", () => {
+    const phrases = [{ segments: [{ ipa: "iə", wordEnd: true }, { ipa: "a", wordEnd: true }] }];
+    const englishPlan = planPhrases(phrases, { body: male, t0: 0, lang: "en" });
+    const englishWords = wordSpans(phrases, englishPlan, "en");
+    expect(englishWords[0].t1).toBe(englishPlan.segments[0].t1);
+    expect(englishWords[1].t0).toBe(englishPlan.segments[1].t0);
+
+    const vietnamesePlan = planPhrases(phrases, { body: male, t0: 0, lang: "vi" });
+    const vietnameseWords = wordSpans(phrases, vietnamesePlan, "vi");
+    expect(vietnameseWords[0].t1).toBe(vietnamesePlan.segments[1].t1);
+    expect(vietnameseWords[1].t0).toBe(vietnamesePlan.segments[2].t0);
+  });
 });
 
 describe("words said", () => {

@@ -12,6 +12,7 @@ use crate::anatomy::human::BodyMix;
 use crate::control::score::{ControlKey, Gesture};
 use crate::engine::Engine;
 use crate::phonetics::Syllable;
+use crate::phonetics::syllables::Lang;
 use crate::phonetics::planner::EXHALE_LABEL;
 use crate::phonetics::sing::{LiveNoteOn, LiveSyllable, MelismaOptions, plan_melisma_into, plan_note_off_into, plan_note_on_into};
 
@@ -60,6 +61,7 @@ pub struct Singer {
     exhales_live: bool,
     scratch: Vec<Gesture>,
     pub body: BodyMix,
+    pub lang: Lang,
     /// vibrato depth on held vowels (cents)
     pub vibrato: f64,
 }
@@ -83,6 +85,7 @@ impl Singer {
             exhales_live: false,
             scratch: Vec::with_capacity(SCRATCH),
             body: BodyMix::MALE,
+            lang: Lang::En,
             vibrato: 35.0,
         }
     }
@@ -150,7 +153,7 @@ impl Singer {
             e.release(f.tag + 1.0);
         }
         self.scratch.clear();
-        let o = LiveNoteOn { body: self.body, vibrato: self.vibrato, tag, legato_from: from.map(|f| (f.syl, f.midi as f64)) };
+        let o = LiveNoteOn { body: self.body, lang: self.lang, vibrato: self.vibrato, tag, legato_from: from.map(|f| (f.syl, f.midi as f64)) };
         plan_note_on_into(&syl, midi as f64, &o, &mut self.scratch);
         let breath = breath_for(velocity);
         for g in self.scratch.iter_mut() {
@@ -212,7 +215,7 @@ impl Singer {
             return;
         }
         self.scratch.clear();
-        plan_note_off_into(&s.syl, midi as f64, self.body, &mut self.scratch);
+        plan_note_off_into(&s.syl, midi as f64, self.body, self.lang, &mut self.scratch);
         if self.scratch.is_empty() {
             return;
         }

@@ -235,19 +235,19 @@ export function planUtterance(segments: Segment[], options: PlanOptions): Plan {
 }
 
 /** How many planned segments each segment becomes (a diphthong is planned as its two vowels). */
-export function plannedCounts(ipa: string[]): number[] {
-  return call("plannedCounts", { ipa });
+export function plannedCounts(ipa: string[], lang: Lang = "en"): number[] {
+  return call("plannedCounts", { ipa, lang });
 }
 
 export function planPhrases(phrases: { segments: Segment[]; intonation?: "statement" | "question" | "flat"; pause?: number }[], options: PlanOptions): Plan {
   return call("planPhrases", { phrases: phrases.map((p) => ({ segments: p.segments, intonation: p.intonation, pause: p.pause })), options });
 }
 
-export function planSong(notes: SungNote[], options: { body: BodyMix; bpm: number; t0: number; vibrato: number }): Plan {
+export function planSong(notes: SungNote[], options: { body: BodyMix; bpm: number; t0: number; vibrato: number; lang?: Lang }): Plan {
   return call("planSong", { notes, options });
 }
 
-export function planNoteOn(syl: Syllable, midi: number, options: { body: BodyMix; vibrato: number; tag: number; legatoFrom?: { syl: Syllable; midi: number } }): Gesture[] {
+export function planNoteOn(syl: Syllable, midi: number, options: { body: BodyMix; vibrato: number; tag: number; lang?: Lang; legatoFrom?: { syl: Syllable; midi: number } }): Gesture[] {
   return call("planNoteOn", { syl, midi, options });
 }
 
@@ -255,8 +255,8 @@ export function planMelisma(midi: number, options: { vibrato: number; tag: numbe
   return call("planMelisma", { midi, options });
 }
 
-export function planNoteOff(syl: Syllable, midi: number, body: BodyMix): Gesture[] {
-  return call("planNoteOff", { syl, midi, body });
+export function planNoteOff(syl: Syllable, midi: number, body: BodyMix, lang: Lang = "en"): Gesture[] {
+  return call("planNoteOff", { syl, midi, body, lang });
 }
 
 /** Smooth activation 0..1..0 with cosine ramps (for drawing the score; the engine's own blend uses its Rust twin). */

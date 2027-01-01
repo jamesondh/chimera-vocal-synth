@@ -11,6 +11,7 @@ lyrics ──► router ──► FRONT END ──► syllables ──► BACK E
                         Pinyin: typed with tones
                         Russian: spelling rules
                         Spanish: spelling rules
+                        Vietnamese: spelling and six tones
                         explicit syllables
 ```
 
@@ -40,6 +41,7 @@ Choosing a speech voice leaves the lyric router and note timing alone.
 | Latin, when chosen | Turkish | nothing: spelling rules, stress by rule ([turkish.md](turkish.md)) | `phonetics/turkish.rs` |
 | Latin, when chosen | Spanish | nothing: spelling rules, written stress and dialect presets | `phonetics/spanish.rs` |
 | Latin, when chosen | Finnish | nothing: phonemic spelling rules, initial stress ([finnish.md](finnish.md)) | `phonetics/finnish.rs` |
+| Latin, when chosen | Vietnamese | nothing: spelling rules, six lexical tones (Northern default) | `phonetics/vietnamese.rs` |
 | Latin, when chosen | Polish | nothing: spelling rules, stress by rule ([polish.md](polish.md)) | `phonetics/polish.rs` |
 
 The router (`read_lyrics` in `syllables.rs`) sends each word to the front end whose script it is
@@ -48,6 +50,9 @@ shares: melisma marks (`-` or `~` alone after a word, punctuation allowed after 
 phrase punctuation (ASCII and full-width `，。！？`) and word ends.
 
 Script can't tell Latin-script languages apart, so the player chooses which front end reads Latin
+script: English unless Turkish, Spanish, Finnish or Vietnamese is chosen (`Lang` in `syllables.rs`;
+EN/TR/ES/FI/VI in Speak and Sing). Toned pinyin and the other scripts are routed as before
+whichever is chosen.
 script: English unless Turkish, Spanish, Finnish or Polish is chosen (`Lang` in `syllables.rs`;
 EN/TR/ES/FI/PL in Speak and Sing). Toned pinyin and the other scripts are routed as before whichever
 is chosen, except that a word spelled only with the chosen language's own letters is its own (Spanish
@@ -122,6 +127,7 @@ it, untried) and the stiff voice of tense stops. A Korean speaker's ear is still
 Hiragana, katakana (and half-width katakana) are read as they are written, with no dictionary:
 **kanji are not claimed.** A Han character goes to the Mandarin front end (a Chinese reading, or
 nothing when its lexicon isn't loaded) and the kana around it are sung, so type Japanese lyrics in
+kana, as most singing editors expect. Kana need no choice in the EN/TR/ES/FI/VI setting (`Lang` only says
 kana, as most singing editors expect. Kana need no choice in the language setting (`Lang` only says
 what Latin script is); which language a Han text is waits for more language choices ("Not yet").
 
@@ -397,7 +403,9 @@ onset, so the consonants already sing its pitch and a rise starts low rather tha
 middle bend is centred on the vowel (a dip or a peak inside it). A melisma continues at its written
 pitches. The planner draws bends without knowing what they mean. A syllable without bends sings
 exactly as before, and no built-in front end writes one now: Mandarin's tones were bends, and
-its listener chose the melody as written (above).
+its listener chose the melody as written (above). Vietnamese's six tones follow the same rule,
+a choice a native speaker's ear made: a song is flat and the note decides the pitch, the
+contours ride only in Speak.
 
 ## Adding a language
 
@@ -463,12 +471,17 @@ three of four comparisons.
 ## Not yet
 
 - **More language choices.** Routing by script can't tell German from English, or Cantonese and
+  Japanese from Mandarin, so Latin text is English unless the player chooses toned pinyin or
+  Turkish, Spanish, Finnish or Vietnamese, and Han characters are Mandarin (which leaves a Japanese
+  kanji nowhere to go but Mandarin's reading). Each new Latin-script language joins `Lang`, the one
+  language setting (#40).
   Japanese from Mandarin, so Latin text is English unless it is toned pinyin, Turkish, Spanish,
   Finnish or Polish is chosen, and Han characters are Mandarin (which leaves a Japanese kanji nowhere to go
   but Mandarin's reading). Each new Latin-script language joins `Lang`, the one language setting (#40).
 - **Bends on live notes:** a key pressed in Sing or a note from the plugin (`plan_note_on`) sings
   the note's pitch.
-- **Tones in speech:** Speak draws each tone's citation contour (`mandarin::tone_pitch`), the
-  neutral tone after the tone before it and the third tone's dip only at a phrase's end; declination
-  and neighbouring tones leaning on each other (#48) aren't drawn yet.
+- **Tones in speech:** Speak draws Mandarin's citation contour (`mandarin::tone_pitch`), the
+  neutral tone after the tone before it and the third tone's dip only at a phrase's end, plus
+  Vietnamese's six lexical tone contours; declination and neighbouring tones leaning on each other
+  (#48) aren't drawn yet.
 - **IPA tone letters** (`˥˩`, #52) don't write bends yet.

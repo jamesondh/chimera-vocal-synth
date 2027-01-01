@@ -41,6 +41,12 @@ fn table(ipa: &str, lang: Lang) -> Option<(f64, f64)> {
         // Spanish shortens its shared-IPA `oi`; Finnish and the other front ends keep 230/120.
         return Some(if lang == Lang::Es { (180.0, 80.0) } else { (230.0, 120.0) });
     }
+    if matches!(ipa, "iə" | "uə" | "ɯə") {
+        // Vietnamese rising nuclei (the high vowel opens into a central off-target) only: no other
+        // front end emits them, so raw IPA under another language keeps the table's miss (the 80 ms
+        // fallback), as before the Vietnamese front end.
+        return if lang == Lang::Vi { Some((230.0, 120.0)) } else { None };
+    }
     Some(match ipa {
         // vowels
         "i" => (155.0, 55.0),

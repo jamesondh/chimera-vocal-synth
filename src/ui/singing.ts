@@ -34,6 +34,7 @@ export const roll: { notes: RollNote[] } = { notes: [] };
 
 export const DEFAULT_LYRICS = "Hello there, I am a voice made of air.";
 /** the opening words in each language (choosing the other language swaps one for the other) */
+const DEFAULT_LYRICS_OF: Record<Lang, string> = { en: DEFAULT_LYRICS, tr: "Merhaba, ben havadan yapılmış bir sesim.", es: "Hola, soy una voz hecha de aire.", fi: "Hei, olen ilmasta tehty ääni.", vi: "Xin chào, tôi là một giọng hát làm từ không khí." };
 const DEFAULT_LYRICS_OF: Record<Lang, string> = { en: DEFAULT_LYRICS, tr: "Merhaba, ben havadan yapılmış bir sesim.", es: "Hola, soy una voz hecha de aire.", fi: "Hei, olen ilmasta tehty ääni.", pl: "Dzień dobry, jestem głosem zrobionym z powietrza." };
 
 /** sung when the lyrics are empty */
@@ -90,6 +91,7 @@ function kept(): { lyrics: string; lang: Lang; own: OwnWords | null; dialect: Di
     const own = k.own as Partial<OwnWords> | null | undefined;
     return {
       lyrics: typeof k.lyrics === "string" ? k.lyrics : d.lyrics,
+      lang: k.lang === "tr" || k.lang === "es" || k.lang === "fi" || k.lang === "vi" ? k.lang : d.lang,
       lang: typeof k.lang === "string" && isLatin(k.lang as Lang) ? (k.lang as Lang) : d.lang,
       own: typeof own?.lyrics === "string" && typeof own.lang === "string" && Object.hasOwn(DEFAULT_LYRICS_OF, own.lang) ? { lyrics: own.lyrics, lang: own.lang } : null,
       dialect: k.dialect === "rioplatense" || k.dialect === "castellano" ? k.dialect : d.dialect,
@@ -291,7 +293,7 @@ function startNote(syl: Syllable, midi: number, velocity: number, body: BodyMix,
     engine.release(from.tag + 1);
     from.note.t1 = t;
   }
-  const gs: Gesture[] = planNoteOn(syl, midi, { body, vibrato: useSing.getState().vibrato, tag, legatoFrom: from ? { syl: from.syl, midi: from.midi } : undefined });
+  const gs: Gesture[] = planNoteOn(syl, midi, { body, vibrato: useSing.getState().vibrato, lang: useSing.getState().lang, tag, legatoFrom: from ? { syl: from.syl, midi: from.midi } : undefined });
   const breath = breathFor(velocity);
   for (const g of gs) if (g.targets.breath !== undefined) g.targets = { ...g.targets, breath: g.targets.breath * breath };
   engine.scheduleGestures(gs);
@@ -374,7 +376,7 @@ export function singNoteOff(midi: number, body: BodyMix): void {
   // a melisma comes next: this vowel carries on there, and the coda waits for the chain's end
   const st = useSing.getState();
   if (st.syllables[st.cursor]?.melisma) return;
-  const gs = planNoteOff(s.syl, midi, body);
+  const gs = planNoteOff(s.syl, midi, body, useSing.getState().lang);
   if (!gs.length) return;
   const tag = nextTag;
   nextTag += 2;
@@ -465,7 +467,7 @@ export async function playTune(id: string, body: BodyMix, ready?: () => Promise<
   if (!notes.length) return false;
   const bpm = tune.bpm * st.tempo;
   const t0 = 0.35;
-  const plan = planSong(notes, { body, bpm, t0, vibrato: st.vibrato });
+  const plan = planSong(notes, { body, bpm, t0, vibrato: st.vibrato, lang: st.lang });
   hooks.onStart?.();
   const beat = 60 / bpm;
   let t = t0;

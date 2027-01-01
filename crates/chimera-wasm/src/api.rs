@@ -15,6 +15,7 @@ use chimera::phonetics::english::EnglishG2P;
 use chimera::phonetics::mandarin::MandarinLexicon;
 use chimera::phonetics::spanish::SpanishG2P;
 use chimera::phonetics::syllables::{Lang, lyrics_in};
+use chimera::phonetics::{Segment, Syllable, california, finnish, ipa, songs, turkish, vietnamese, vowel_data};
 use chimera::phonetics::{Segment, Syllable, california, finnish, ipa, polish, songs, turkish, vowel_data};
 use chimera::voice::human_airway::HumanAirway;
 use serde_json::{Value, json};
@@ -153,6 +154,7 @@ fn dispatch(st: &mut State, req: &Value) -> Res {
                     es.to_phrases(&text)
                 }
                 Lang::Fi => finnish::to_phrases(&text),
+                Lang::Vi => vietnamese::to_phrases(&text),
                 Lang::Pl => polish::to_phrases(&text),
             };
             to_json(&phrases)
@@ -170,6 +172,7 @@ fn dispatch(st: &mut State, req: &Value) -> Res {
                     to_json(&es.word(&word, reduce))
                 }
                 Lang::Fi => to_json(&finnish::word(&word)),
+                Lang::Vi => to_json(&vietnamese::word(&word)),
                 Lang::Pl => to_json(&polish::word(&word)),
             }
         }
@@ -178,6 +181,7 @@ fn dispatch(st: &mut State, req: &Value) -> Res {
             st.mandarin.load(&arg::<String>(req, "text")?);
             Ok(json!(true))
         }
+        // every built-in front end: pinyin, English, Turkish, Spanish, Finnish or Vietnamese (`lang`, the
         // every built-in front end: pinyin, English, Turkish, Spanish, Finnish or Polish (`lang`, the
         // language of Latin-script words; unset: English), Korean, Russian, and Mandarin once its
         // lexicon is loaded
@@ -195,6 +199,7 @@ fn dispatch(st: &mut State, req: &Value) -> Res {
         // Turkish and Finnish need no dictionary: their spelling rules are the G2P
         "trPhrases" => to_json(&turkish::to_phrases(&arg::<String>(req, "text")?)),
         "fiPhrases" => to_json(&finnish::to_phrases(&arg::<String>(req, "text")?)),
+        "viPhrases" => to_json(&vietnamese::to_phrases(&arg::<String>(req, "text")?)),
         // Speak's text, split into script runs (speak.rs): Han characters (once the lexicon is
         // loaded) and lines of toned pinyin are Mandarin, other Latin words and numbers the chip's
         // (Spanish with the request's `dialect`)
@@ -221,11 +226,15 @@ fn dispatch(st: &mut State, req: &Value) -> Res {
         "planUtterance" => to_json(&planner::plan_utterance(&arg::<Vec<Segment>>(req, "segments")?, &arg::<PlanOptions>(req, "options")?)),
         // how many planned segments each segment becomes (a diphthong plans as its two vowels),
         // so the UI can find a word's span in a plan's timeline
-        "plannedCounts" => to_json(&arg::<Vec<String>>(req, "ipa")?.iter().map(|s| planner::expand(s).map_or(1, |p| p.len())).collect::<Vec<_>>()),
+        "plannedCounts" => {
+            let ipa: Vec<String> = arg(req, "ipa")?;
+            let lang = arg::<Option<Lang>>(req, "lang")?.unwrap_or_default();
+            to_json(&ipa.iter().map(|s| planner::expand_for_lang(s, lang).map_or(1, |p| p.len())).collect::<Vec<_>>())
+        }
         "planPhrases" => to_json(&planner::plan_phrases(&arg::<Vec<PhraseInput>>(req, "phrases")?, &arg::<PlanOptions>(req, "options")?)),
         "planSong" => to_json(&sing::plan_song(&arg::<Vec<SungNote>>(req, "notes")?, &arg::<SongOptions>(req, "options")?)),
         "planNoteOn" => to_json(&sing::plan_note_on(&arg::<Syllable>(req, "syl")?, arg(req, "midi")?, &arg::<NoteOnOptions>(req, "options")?)),
-        "planNoteOff" => to_json(&sing::plan_note_off(&arg::<Syllable>(req, "syl")?, arg(req, "midi")?, arg::<BodyMix>(req, "body")?)),
+        "planNoteOff" => to_json(&sing::plan_note_off_for_lang(&arg::<Syllable>(req, "syl")?, arg(req, "midi")?, arg::<BodyMix>(req, "body")?, arg::<Option<Lang>>(req, "lang")?.unwrap_or_default())),
         "planMelisma" => to_json(&sing::plan_melisma(arg(req, "midi")?, &arg::<MelismaOptions>(req, "options")?)),
         // ---------------------------------------------------------------- beatbox
         "parseBeat" => to_json(&beatbox::parse_beat(&arg::<String>(req, "text")?)),

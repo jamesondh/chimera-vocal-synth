@@ -343,3 +343,158 @@ fn no_other_front_end_produces_the_plain_ipa_diphthongs_spanish_adds() {
     let es = SpanishG2P::new();
     assert!(nuclei("aire", Lang::Es, &es, &zh).contains(&"ai".to_string()));
 }
+
+/// MF-4 repro: toned pinyin under the Vietnamese chip. `nǐ hǎo 你` sings three syllables under
+/// EN/TR/ES/FI (Pinyin claims the toned words, Mandarin reads 你), but VI left Pinyin out of its
+/// router list, so Vietnamese claimed the prefixes "n", "h", "o" and the tone marks were dropped:
+/// four syllables. Vietnamese stays first — "mà" is both Vietnamese and valid pinyin (ma4), and the
+/// selected language must win, so it keeps its own word (no Mandarin tone).
+#[test]
+fn pinyin_under_vi_routes_to_mandarin() {
+    use chimera::phonetics::mandarin::MandarinLexicon;
+    use chimera::phonetics::syllables::{Lang, lyrics_in};
+
+    let mut zh = MandarinLexicon::new();
+    zh.load("你\tni3"); // the minimal lexicon that reads 你
+    let g2p = |_: &str, _: bool| Vec::<Segment>::new();
+
+    // The reviewer's repro: three syllables under VI, the same reading as the other chips.
+    let vi = lyrics_in("nǐ hǎo 你", &g2p, &zh, Lang::Vi);
+    assert_eq!(vi.len(), 3, "VI must route toned pinyin to Pinyin, got {vi:?}");
+    for (lang, name) in [(Lang::En, "En"), (Lang::Tr, "Tr"), (Lang::Es, "Es"), (Lang::Fi, "Fi")] {
+        assert_eq!(vi, lyrics_in("nǐ hǎo 你", &g2p, &zh, lang), "VI differs from {name}");
+    }
+
+    let numbered = lyrics_in("ni3 hao3 你", &g2p, &zh, Lang::Vi);
+    assert_eq!(numbered.len(), 3, "VI must route numbered pinyin to Pinyin, got {numbered:?}");
+    for (lang, name) in [(Lang::En, "En"), (Lang::Tr, "Tr"), (Lang::Es, "Es"), (Lang::Fi, "Fi")] {
+        assert_eq!(numbered, lyrics_in("ni3 hao3 你", &g2p, &zh, lang), "VI differs from {name}");
+    }
+
+    let hyphenated = lyrics_in("ni3-hao3", &g2p, &zh, Lang::Vi);
+    assert_eq!(hyphenated.len(), 2, "VI must route hyphenated numbered pinyin, got {hyphenated:?}");
+
+    // A word that is both Vietnamese and valid pinyin ("mà" = ma4) stays Vietnamese's: the
+    // Vietnamese front end sets no Mandarin tone (it draws the tone as a pitch bend instead).
+    let ma = lyrics_in("mà", &g2p, &zh, Lang::Vi);
+    assert_eq!(ma.len(), 1, "{ma:?}");
+    assert!(ma[0].tone.is_none(), "Vietnamese must keep its own word, not route to Mandarin");
+}
+
+#[test]
+fn vietnamese_word_beside_han_stays_vietnamese_in_sing() {
+    use chimera::phonetics::mandarin::MandarinLexicon;
+    use chimera::phonetics::syllables::{Lang, lyrics_in};
+
+    let mut zh = MandarinLexicon::new();
+    zh.load("你\tni3");
+    let g2p = |_: &str, _: bool| Vec::<Segment>::new();
+
+    for text in ["bò 你", "bo\u{0300} 你"] {
+        let sung = lyrics_in(text, &g2p, &zh, Lang::Vi);
+        assert_eq!(sung.len(), 2, "{text:?}: {sung:?}");
+        assert!(sung[0].tone.is_none(), "{text:?}: bò must use Vietnamese");
+        assert_eq!(sung[1].tone, Some(3), "{text:?}: 你 must use Mandarin");
+    }
+}
+
+#[test]
+fn vietnamese_number_hyphen_does_not_drop_following_held_note() {
+    use chimera::phonetics::mandarin::MandarinLexicon;
+    use chimera::phonetics::syllables::{Lang, lyrics_in};
+
+    let g2p = |_: &str, _: bool| Vec::<Segment>::new();
+    let sung = lyrics_in("xin-123 ~ bạn", &g2p, &MandarinLexicon::new(), Lang::Vi);
+    assert_eq!(
+        sung.iter().map(|s| s.text.as_str()).collect::<Vec<_>>(),
+        ["xin", "~", "bạn"]
+    );
+    assert_eq!(sung[1].melisma, Some(true));
+}
+
+/// MF-4 repro (issue 8): a hyphen un-ended the word before it even when it joined nothing sung.
+/// "chào-world"'s "world" is nobody's under the VI chip, so chào was left with word_end=false
+/// forever (the word highlight never closed); "bạn. λ-chào"'s hyphen sits behind an unclaimed λ,
+/// so it cleared bạn's word_end across the punctuation. A hyphenated written word ("xin-chào")
+/// still reads as one word.
+#[test]
+fn a_hyphen_joins_only_two_sung_parts() {
+    use chimera::phonetics::mandarin::MandarinLexicon;
+    use chimera::phonetics::syllables::{Lang, lyrics_in};
+
+    let g2p = |_: &str, _: bool| Vec::<Segment>::new();
+    let zh = MandarinLexicon::new();
+    let ends = |text: &str| {
+        lyrics_in(text, &g2p, &zh, Lang::Vi)
+            .iter()
+            .map(|s| (s.text.clone(), s.word_end))
+            .collect::<Vec<_>>()
+    };
+
+    // The part after the hyphen sings nothing: chào ends its word.
+    assert_eq!(ends("chào-world"), vec![("chào".to_string(), true)]);
+    // The hyphen sits behind an unclaimed λ: bạn's word end survives the punctuation.
+    assert_eq!(
+        ends("bạn. λ-chào"),
+        vec![("bạn".to_string(), true), ("chào".to_string(), true)]
+    );
+    // A hyphenated written word still reads as one word: only the last part ends it.
+    assert_eq!(ends("xin-chào"), vec![("xin".to_string(), false), ("chào".to_string(), true)]);
+}
+
+#[test]
+fn hyphenated_vietnamese_and_pinyin_route_by_part() {
+    use chimera::phonetics::mandarin::MandarinLexicon;
+    use chimera::phonetics::syllables::{Lang, lyrics_in};
+
+    let g2p = |_: &str, _: bool| Vec::<Segment>::new();
+    let zh = MandarinLexicon::new();
+    let sung = lyrics_in("chào-nǐ", &g2p, &zh, Lang::Vi);
+
+    assert_eq!(sung.len(), 2, "{sung:?}");
+    assert_eq!(sung[0].text, "chào");
+    assert!(sung[0].tone.is_none(), "chào must stay Vietnamese");
+    assert!(!sung[0].word_end, "hyphenated parts remain one written word");
+    assert_eq!(sung[1].text, "nǐ");
+    assert_eq!(sung[1].tone, Some(3), "nǐ must route to Pinyin");
+    assert!(sung[1].word_end);
+}
+
+#[test]
+fn multiplication_sign_does_not_join_vietnamese_lyrics() {
+    use chimera::phonetics::mandarin::MandarinLexicon;
+    use chimera::phonetics::syllables::{Lang, lyrics_in};
+
+    let g2p = |_: &str, _: bool| Vec::<Segment>::new();
+    let sung = lyrics_in("chào×bạn", &g2p, &MandarinLexicon::new(), Lang::Vi);
+    assert_eq!(sung.len(), 2, "{sung:?}");
+    assert_eq!(sung.iter().map(|s| s.text.as_str()).collect::<Vec<_>>(), ["chào", "bạn"]);
+}
+
+/// MF-4 repro (issue 7): "hệ2" sang nothing under VI — Vietnamese declines the digit, Pinyin
+/// declines "hệ" (not its letters), and no front end retried the word without the digit. Spanish
+/// alone retried ("Hola2" → "Hola"); Vietnamese now does the same, so the digit is skipped and
+/// the word sings. Numbered pinyin ("ni3") is claimed by Pinyin first and stays untouched.
+#[test]
+fn a_digit_after_a_vietnamese_word_is_skipped_not_sung() {
+    use chimera::phonetics::mandarin::MandarinLexicon;
+    use chimera::phonetics::syllables::{Lang, lyrics_in};
+
+    let g2p = |_: &str, _: bool| Vec::<Segment>::new();
+    let zh = MandarinLexicon::new();
+
+    let sung = lyrics_in("hệ2", &g2p, &zh, Lang::Vi);
+    assert_eq!(sung.iter().map(|s| s.text.as_str()).collect::<Vec<_>>(), ["hệ"], "{sung:?}");
+    assert!(sung[0].word_end, "the word still ends where it is written to end");
+
+    // The digit does not swallow the word after it: "hệ2 bạn" sings both words.
+    let two = lyrics_in("hệ2 bạn", &g2p, &zh, Lang::Vi);
+    assert_eq!(two.iter().map(|s| s.text.as_str()).collect::<Vec<_>>(), ["hệ", "bạn"], "{two:?}");
+
+    // Numbered pinyin is still Pinyin's: the recovery only fires when no front end claimed the
+    // token, and Pinyin claims "ni3".
+    let mut zh2 = MandarinLexicon::new();
+    zh2.load("你\tni3");
+    let numbered = lyrics_in("ni3 hao3 你", &g2p, &zh2, Lang::Vi);
+    assert_eq!(numbered.len(), 3, "{numbered:?}");
+}

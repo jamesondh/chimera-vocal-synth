@@ -8,6 +8,7 @@ const LANGS: { value: Lang; label: string; name: string }[] = [
   { value: "tr", label: "TR", name: "Turkish" },
   { value: "es", label: "ES", name: "Spanish" },
   { value: "fi", label: "FI", name: "Finnish" },
+  { value: "vi", label: "VI", name: "Vietnamese" },
   { value: "pl", label: "PL", name: "Polish" },
 ];
 

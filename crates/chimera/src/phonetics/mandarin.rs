@@ -811,12 +811,12 @@ impl SpokenPhrase {
     /// phrase has one ending, its last vowel, as the planner counts it: a third tone takes its
     /// phrase-final contour only there, and that's the syllable a question raises (`hǎo ん?`: the
     /// kana has no vowel, so hǎo ends the phrase).
-    pub fn finish(mut self) -> Option<(Vec<Segment>, Vec<String>)> {
+    pub fn finish(mut self, lang: super::syllables::Lang) -> Option<(Vec<Segment>, Vec<String>)> {
         if self.segments.is_empty() {
             return None;
         }
         let body = crate::anatomy::human::BodyMix::MALE;
-        let last_vowel = self.segments.iter().rposition(|s| super::planner::is_vowel(&s.ipa, body));
+        let last_vowel = self.segments.iter().rposition(|s| super::planner::is_vowel_for_lang(&s.ipa, body, lang));
         for &(i, tone, prev) in &self.toned {
             self.segments[i].pitch = Some(tone_pitch(tone, prev, Some(i) == last_vowel));
         }

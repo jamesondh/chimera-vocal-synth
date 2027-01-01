@@ -8,8 +8,8 @@
 //! and the spelling is split to match for display ("twin-kle"). Hangul words go to
 //! [`super::korean`], one syllable per block, Cyrillic words to [`super::russian`], kana to
 //! [`super::japanese`], one mora per note. Latin script is English unless the player chooses
-//! Turkish, Spanish, Finnish or Polish ([`Lang`]): the script can't tell
-//! them apart. Typed hyphens force syllable breaks; a lone "-" (or "~") holds the previous vowel
+//! Turkish, Spanish, Finnish, Polish or Vietnamese ([`Lang`]): the script can't tell them apart. Typed
+//! hyphens force syllable breaks; a lone "-" (or "~") holds the previous vowel
 //! onto the next note (melisma), as in vocaloid editors.
 
 use crate::anatomy::human::BodyMix;
@@ -19,6 +19,7 @@ use super::korean::Korean;
 use super::mandarin::{Mandarin, MandarinLexicon, Pinyin};
 use super::russian::Russian;
 use super::finnish::Finnish;
+use super::vietnamese::Vietnamese;
 use super::polish::{MarkedPinyin, Polish};
 use super::turkish::Turkish;
 use super::planner::is_vowel;
@@ -310,8 +311,8 @@ pub trait FrontEnd {
         true
     }
     /// Whether a word no front end claimed may retry without its trailing number ("Hola2" as
-    /// "Hola", then skip the 2), Speak's numeric filtering. Spanish alone does this: English,
-    /// Turkish and Finnish must read their text as they did before.
+    /// "Hola", then skip the 2), Speak's numeric filtering. Spanish and Vietnamese do this:
+    /// English, Turkish and Finnish must read their text as they did before.
     fn digit_suffix_recovery(&self) -> bool {
         false
     }
@@ -359,7 +360,8 @@ impl<W: WordSource> FrontEnd for English<'_, W> {
 /// Pinyin tone marks and tone digits that Spanish does not use: a word carrying one is pinyin's,
 /// even when Spanish is the selected Latin-script language. The router scans through them so the
 /// whole pinyin word is offered to `Pinyin` instead of Spanish claiming a prefix ("n" of "nǐhǎo").
-fn is_pinyin_only(c: char) -> bool {
+/// Vietnamese declines the same marks that are not Vietnamese letters ("nǐ" yes, "chào" no).
+pub(crate) fn is_pinyin_only(c: char) -> bool {
     matches!(c,
         // lowercase pinyin tone marks that are not also Spanish accents
         'ā' | 'ē' | 'ī' | 'ō' | 'ū' | 'ǖ'
@@ -386,8 +388,8 @@ impl<W: WordSource> FrontEnd for Spanish<'_, W> {
     fn claims(&self, word: &str) -> bool {
         !word.chars().any(|c| is_pinyin_only(c) || c.is_ascii_digit())
     }
-    /// Speak filters digits after Spanish words ("Hola2"); this front end alone retries without
-    /// them, so English, Turkish and Finnish keep main's reading of "ǎn6".
+    /// Speak filters digits after Spanish words ("Hola2"); this front end and Vietnamese retry
+    /// without them, so English, Turkish and Finnish keep main's reading of "ǎn6".
     fn digit_suffix_recovery(&self) -> bool {
         true
     }
@@ -444,7 +446,10 @@ fn lyric_tokens(text: &str, front_ends: &[&dyn FrontEnd]) -> Vec<Token> {
             while j < s.len() && f.continues(s[j]) {
                 j += 1;
             }
-            token_end = j;
+            // the longest scan, not the last one: the digit-suffix retry below looks for its digit
+            // within the token, and a later front end can scan a shorter piece of it ("hệ2": Pinyin
+            // stops at "h", Vietnamese at "hệ2")
+            token_end = token_end.max(j);
             let w: String = s[i..j].iter().collect();
             if f.claims(&w) {
                 word = Some((k, j, w));
@@ -457,12 +462,12 @@ fn lyric_tokens(text: &str, front_ends: &[&dyn FrontEnd]) -> Vec<Token> {
             i = j;
             continue;
         }
-        // A trailing number must not poison a word the Spanish front end can claim. The Spanish
-        // front end alone retries a shorter word ending just before the first digit ("Hola2" →
-        // Spanish "Hola", then skip 2), matching Speak's numeric filtering. Other languages do
-        // not: "ǎn6" is English's "n" and nothing in Turkish or Finnish, as on main. Valid pinyin
-        // numbers never reach here: `Pinyin` claims them first. No backtracking is offered for
-        // words without digits (MIXed stays English).
+        // A trailing number must not poison a word the Spanish or Vietnamese front end can claim.
+        // Those two alone retry a shorter word ending just before the first digit ("Hola2" →
+        // Spanish "Hola", "hệ2" → Vietnamese "hệ", then skip the digit), matching Speak's numeric
+        // filtering. Other languages do not: "ǎn6" is English's "n" and nothing in Turkish or
+        // Finnish, as on main. Valid pinyin numbers never reach here: `Pinyin` claims them first.
+        // No backtracking is offered for words without digits (MIXed stays English).
         if let Some(first_digit) = (i..token_end).find(|&k| s[k].is_ascii_digit())
             && first_digit > i
         {
@@ -496,8 +501,7 @@ fn lyric_tokens(text: &str, front_ends: &[&dyn FrontEnd]) -> Vec<Token> {
 
 /// Lyrics text → syllables, each word read by the first front end that claims it. Characters no
 /// front end claims (other scripts, symbols) are skipped.
-pub fn read_lyrics(text: &str, front_ends: &[&dyn FrontEnd]) -> Vec<Syllable> {
-    let mut out: Vec<Syllable> = Vec::new();
+fn read_lyrics_into(text: &str, front_ends: &[&dyn FrontEnd], out: &mut Vec<Syllable>) {
     // the word before this one and its front end, within a phrase
     let mut prev: Option<(usize, String)> = None;
     for tok in lyric_tokens(&super::english::normalize_apostrophes(text), front_ends) {
@@ -525,6 +529,11 @@ pub fn read_lyrics(text: &str, front_ends: &[&dyn FrontEnd]) -> Vec<Syllable> {
             }
         }
     }
+}
+
+pub fn read_lyrics(text: &str, front_ends: &[&dyn FrontEnd]) -> Vec<Syllable> {
+    let mut out = Vec::new();
+    read_lyrics_into(text, front_ends, &mut out);
     out
 }
 
@@ -536,9 +545,10 @@ pub fn lyrics_to_syllables(text: &str, g2p: &impl WordSource) -> Vec<Syllable> {
 }
 
 /// Lyrics → sung syllables through every built-in front end: pinyin (only words with tones; before
-/// the Latin-script language, which shares its alphabet), English (`g2p`), Turkish or Spanish,
-/// Korean, Russian, Japanese kana, and Mandarin with its lexicon (empty: Han characters are
-/// skipped). The one list the app, the wasm engine and the CLI all read lyrics through, so a new
+/// the Latin-script language, which shares its alphabet), English (`g2p`), Turkish, Spanish,
+/// Finnish or Vietnamese, Korean, Russian, Japanese kana, and Mandarin with its lexicon (empty:
+/// Han characters are skipped). The one list the app, the wasm engine and the CLI all read lyrics
+/// through, so a new
 /// front end can't be missing from one of them.
 pub fn lyrics_to_syllables_with(text: &str, g2p: &impl WordSource, zh: &MandarinLexicon) -> Vec<Syllable> {
     lyrics_in(text, g2p, zh, Lang::En)
@@ -553,14 +563,16 @@ pub enum Lang {
     Tr,
     Es,
     Fi,
+    Vi,
     Pl,
 }
 
 /// Lyrics → sung syllables through every built-in front end, with Latin script read as `lang`:
-/// pinyin (only words with tones; before the Latin-script language, which shares its alphabet),
-/// English (`g2p`), Turkish, Spanish, Finnish or Polish, Korean, Russian, Japanese kana, and Mandarin with
-/// its lexicon (empty: Han characters are skipped). The one list the app, the wasm engine and the
-/// CLI all read lyrics through, so a new front end can't be missing from one of them.
+/// pinyin (only words with tones; before the Latin-script language, which shares its alphabet, but
+/// after Vietnamese, whose words are sometimes valid pinyin too), English (`g2p`), Turkish,
+/// Spanish, Finnish, Polish or Vietnamese, Korean, Russian, Japanese kana, and Mandarin with its lexicon
+/// (empty: Han characters are skipped). The one list the app, the wasm engine and the CLI all read
+/// lyrics through, so a new front end can't be missing from one of them.
 pub fn lyrics_in(text: &str, g2p: &impl WordSource, zh: &MandarinLexicon, lang: Lang) -> Vec<Syllable> {
     match lang {
         Lang::En => read_lyrics(text, &[&Pinyin, &English(g2p), &Korean, &Russian, &Japanese, &Mandarin(zh)]),
@@ -577,9 +589,80 @@ pub fn lyrics_in(text: &str, g2p: &impl WordSource, zh: &MandarinLexicon, lang: 
             super::finnish::adjust_boundaries(&mut out);
             out
         }
+        // Vietnamese before pinyin: "chào", "mà" are both, and the selected language wins. A word
+        // carrying a pinyin-only tone mark ("nǐ") is declined by Vietnamese, so it stays pinyin.
+        Lang::Vi => {
+            let front_ends: [&dyn FrontEnd; 6] = [&Vietnamese, &Pinyin, &Korean, &Russian, &Japanese, &Mandarin(zh)];
+            read_vietnamese_lyrics(text, &front_ends)
+        }
         Lang::Pl => {
             let nfc = super::polish::normalize_nfc(text);
             read_lyrics(&nfc, &[&MarkedPinyin, &Polish, &Korean, &Russian, &Japanese, &Mandarin(zh)])
         }
     }
+}
+
+fn is_vietnamese_router_char(c: char) -> bool {
+    c.is_alphanumeric()
+        || is_pinyin_only(c)
+        || matches!(c as u32, 0x0300..=0x036F)
+}
+
+fn read_vietnamese_lyrics(text: &str, front_ends: &[&dyn FrontEnd]) -> Vec<Syllable> {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = Vec::new();
+    let mut start = 0;
+    // The syllable before the most recent hyphen, optimistically un-ended, pending the part after
+    // the hyphen: a hyphen un-ends the word before it only when it joins two sung parts. If that
+    // part sings nothing the hyphen joined nothing, and the word end is restored. "chào-world"'s
+    // "world" is nobody's under the VI chip, and "bạn. λ-chào"'s hyphen sits behind an unclaimed
+    // λ (so the word before it is never un-ended), while "xin-chào" still reads as one word.
+    let mut pending: Option<usize> = None;
+
+    for i in 0..chars.len() {
+        if chars[i] == '-'
+            && i > start
+            && i + 1 < chars.len()
+            && is_vietnamese_router_char(chars[i - 1])
+            && is_vietnamese_router_char(chars[i + 1])
+        {
+            let part: String = chars[start..i].iter().collect();
+            let before = out.len();
+            read_lyrics_into(&part, front_ends, &mut out);
+            let part_sang = out.len() > before;
+
+            // The part just read is the part after the previous hyphen: if it sang nothing, that
+            // hyphen joined nothing sung and its word end comes back.
+            if let Some(idx) = pending.take() {
+                if !part_sang {
+                    out[idx].word_end = true;
+                }
+            }
+
+            // This hyphen un-ends the word before it only when that word reaches the hyphen: the
+            // part just read ends with a read word (its last syllable's text is the part's
+            // ending, not something the part left behind).
+            if part_sang {
+                if let Some(last) = out.last() {
+                    if part.ends_with(&last.text) {
+                        out.last_mut().unwrap().word_end = false;
+                        pending = Some(out.len() - 1);
+                    }
+                }
+            }
+
+            start = i + 1;
+        }
+    }
+
+    // The final part is the part after the last hyphen.
+    let before = out.len();
+    read_lyrics_into(&chars[start..].iter().collect::<String>(), front_ends, &mut out);
+    if out.len() == before {
+        if let Some(idx) = pending.take() {
+            out[idx].word_end = true;
+        }
+    }
+
+    out
 }

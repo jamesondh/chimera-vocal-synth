@@ -121,7 +121,7 @@ fn the_longest_syllable_does_not_allocate() {
 fn the_counter_sees_allocations() {
     let syl = lyrics_to_syllables("strengths", &EnglishG2P::new()).remove(0);
     let before = counts();
-    let gs = plan_note_on(&syl, 57.0, &NoteOnOptions { body: BodyMix::MALE, vibrato: 30.0, tag: 2.0, legato_from: None });
+    let gs = plan_note_on(&syl, 57.0, &NoteOnOptions { body: BodyMix::MALE, vibrato: 30.0, tag: 2.0, lang: Default::default(), legato_from: None });
     assert!(!gs.is_empty());
     assert!(counts().0 > before.0);
 }

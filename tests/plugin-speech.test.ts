@@ -12,7 +12,7 @@ await initEngine();
 let clock = 0;
 mock.module("../src/audio/AudioEngine.ts", () => ({ engine: { onPlanned: () => () => undefined, voiceClock: () => clock, schedule: () => 1 } }));
 const { EnglishG2P, MandarinLexicon, finnishPhrases, planPhrases, turkishPhrases } = await import("../src/wasm/engine.ts");
-const { followSpoken, spokenWordNow, currentPlan, speakText, transcribe } = await import("../src/ui/speech.ts");
+const { followSpoken, spokenWordNow, currentPlan, g2p: speechG2p, speakText, transcribe } = await import("../src/ui/speech.ts");
 const { wordSpans } = await import("../src/ui/words.ts");
 
 const g2p = new EnglishG2P();
@@ -96,8 +96,31 @@ test("Speak keeps the weak vowel and unaspirated coda in IPA without a phrase se
 });
 
 const male = { female: 0, child: 0 };
-const say = async (text: string, lang: "en" | "tr" | "fi" = "en") => (await speakText(text, { ipa: false, lang, body: male, rate: 1, f0: 110 }))!;
+const say = async (text: string, lang: "en" | "tr" | "fi" | "vi" = "en") => (await speakText(text, { ipa: false, lang, body: male, rate: 1, f0: 110 }))!;
 const words = (s: Awaited<ReturnType<typeof say>>) => s.words.map((w) => w.text);
+
+test("Vietnamese Speak loads English dictionary for unreadable fallback words", async () => {
+  const previousFetch = globalThis.fetch;
+  let loads = 0;
+  const dictionary = readFileSync(new URL("../public/data/cmudict.txt.gz", import.meta.url));
+  Object.defineProperty(globalThis, "fetch", {
+    configurable: true,
+    value: async () => {
+      loads++;
+      return new Response(dictionary);
+    },
+  });
+  try {
+    const text = "queue though";
+    const spoken = await say(text, "vi");
+    expect(loads).toBe(1);
+    expect(speechG2p.loaded).toBe(true);
+    expect(words(spoken)).toEqual(["queue", "though"]);
+    expect(spoken.transcription).toBe(transcribe(g2p.toPhrases(text)));
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+});
 
 // Speak splits a line into script runs and gives each its reader (crates/chimera/src/phonetics/
 // speak.rs): Han characters are Mandarin, other Latin words stay with the chosen language's reader

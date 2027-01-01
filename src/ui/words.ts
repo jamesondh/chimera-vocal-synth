@@ -1,5 +1,5 @@
 /** Where each spoken word falls in a speech plan's timeline (for the words drawn at the mouth). */
-import { plannedCounts, type Plan, type Segment } from "../wasm/engine.ts";
+import { plannedCounts, type Lang, type Plan, type Segment } from "../wasm/engine.ts";
 
 export interface WordSpan {
   text: string;
@@ -13,9 +13,9 @@ export interface WordSpan {
  * A word ends at a segment marked `wordEnd` or at the end of its phrase. Without written words
  * (IPA input), a word is shown as its IPA.
  */
-export function wordSpans(phrases: { segments: Segment[]; words?: string[] }[], plan: Plan): WordSpan[] {
+export function wordSpans(phrases: { segments: Segment[]; words?: string[] }[], plan: Plan, lang: Lang = "en"): WordSpan[] {
   const out: WordSpan[] = [];
-  const counts = plannedCounts(phrases.flatMap((p) => p.segments.map((s) => s.ipa)));
+  const counts = plannedCounts(phrases.flatMap((p) => p.segments.map((s) => s.ipa)), lang);
   let k = 0, j = 0;
   for (const p of phrases) {
     let wi = 0, t0: number | null = null, ipa = "";
