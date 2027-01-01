@@ -15,12 +15,12 @@ export function ActionBar(props: { label: string; onSpace: () => void; above?: R
   onSpace.current = props.onSpace;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.code !== "Space" || e.repeat || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
+      if (e.code !== "Space" || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
       // Space belongs to whatever has the focus: typing, a button, a dial, the body pad
       const t = e.target as Element | null;
       if (t && t !== document.body && t.closest("input, textarea, select, button, a, [contenteditable], [tabindex]")) return;
       e.preventDefault();
-      onSpace.current();
+      if (!e.repeat) onSpace.current();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);

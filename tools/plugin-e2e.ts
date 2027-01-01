@@ -481,6 +481,17 @@ try {
   const playhead = () => page.locator(".seq-row").first().locator(".cell.now").count();
   check("nothing runs yet", (await playhead()) === 0 && (await playButton.textContent()) === "Play beat");
   check("the first beat is the saved one", /Boots and cats/.test(await pattern()));
+  // WKWebView can hand an unhandled repeat to the host. It mustn't play a second time here either.
+  const held = await page.evaluate(() => {
+    const start = (window as never as { __sent: string[] }).__sent.length;
+    const repeat = (key: string, code: string) => !document.body.dispatchEvent(
+      new KeyboardEvent("keydown", { key, code, repeat: true, bubbles: true, cancelable: true }),
+    );
+    return { start, space: repeat(" ", "Space"), pad: repeat("1", "Digit1") };
+  });
+  const retriggered = await page.evaluate((start) => (window as never as { __sent: string[] }).__sent
+    .slice(start).some((m) => ["beat", "beatHit"].includes(JSON.parse(m).type)), held.start);
+  check("Space and pad repeats are prevented without playing again", held.space && held.pad && !retriggered, { held, retriggered });
   // the button, with the host stopped
   await playButton.click();
   await until("the button runs the pattern", async () => (await playhead()) === 1);
