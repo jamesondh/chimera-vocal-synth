@@ -105,6 +105,8 @@ export class Clip {
 
   /** Finish: the clip as a file named `name` (the extension is added); rejects if the recorder failed. */
   async stop(name: string): Promise<File> {
+    // stopped by itself, and its event hasn't come yet
+    if (this.rec.state === "inactive" && !this.stopping) this.failed = true;
     this.stopping = true;
     cancelAnimationFrame(this.raf);
     // the face screens show their measurements again now, not when the browser hands the file over

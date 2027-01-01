@@ -1054,7 +1054,26 @@ const installMidiMock = () => {
   if (early.rms >= 0.003) errors.push(`[live-video-edge] asked for a note over one still sounding (rms ${early.rms})`);
   await note(false, 60);
 
-  // 5. A recorder that stops by itself says so where Share and Save would be, and the next try clears it
+  // and one that comes at any moment of it, the last included (the audio has run since the first take,
+  // so it is ready about 200 ms after the press)
+  await page.getByRole("button", { name: /^Cancel$/ }).click();
+  for (const ms of [60, 120, 160, 190, 220]) {
+    await page.evaluate((ms) => {
+      [...document.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Record video")!.click();
+      setTimeout(() => {
+        if ([...document.querySelectorAll("button")].some((b) => b.textContent?.trim() === "Starting…")) (window as unknown as { __midiTest: { noteOn(m: number): void } }).__midiTest.noteOn(60);
+      }, ms);
+    }, ms);
+    await page.getByRole("button", { name: /^Play a note…$/ }).waitFor({ timeout: 10000 });
+    await page.waitForTimeout(150);
+    const rms = await page.evaluate(() => (window as unknown as { __chimeraEngine: { level(): number } }).__chimeraEngine.level());
+    if (rms >= 0.003) errors.push(`[live-video-edge] a note ${ms} ms after the press still sounds at "Play a note…" (rms ${rms})`);
+    await note(false, 60);
+    await page.getByRole("button", { name: /^Cancel$/ }).click();
+  }
+  await arm();
+
+  // 5. A recorder that stops by itself says so under the button, and the next try clears it
   await page.evaluate(() => (window as unknown as { __midiTest: { noteOn(m: number, v?: number): void } }).__midiTest.noteOn(64, 96));
   await page.getByRole("button", { name: /^Stop$/ }).waitFor({ timeout: 5000 });
   await page.waitForTimeout(300);
@@ -1071,6 +1090,18 @@ const installMidiMock = () => {
   if ((await lost.count()) !== 0) errors.push("[live-video-edge] the failure message stayed while recording again");
   await page.getByRole("button", { name: /^Cancel$/ }).click();
 
+  // and one that stopped just before the player's Stop, its event still on the way
+  await takeOne();
+  await page.evaluate(() => {
+    const r = (window as unknown as { __recorders: MediaRecorder[] }).__recorders.at(-1)!;
+    const told = r.onstop!;
+    r.onstop = (e) => void setTimeout(() => told.call(r, e), 600);
+    r.stop();
+    [...document.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Stop")!.click();
+  });
+  if (!(await lost.waitFor({ timeout: 5000 }).then(() => true, () => false))) errors.push("[live-video-edge] Stop after the recorder had stopped by itself passed its clip off as whole");
+  if ((await savedFile()) !== chordFile) errors.push("[live-video-edge] a cut-off clip replaced the one before it");
+
   // 6. A browser slow to hand the file over: Stop, pressed again and again with Space, loses nothing
   await page.evaluate(() => ((window as unknown as { __slowStop: number }).__slowStop = 1200));
   await takeOne();
@@ -1086,6 +1117,14 @@ const installMidiMock = () => {
   const slowFile = await savedFile();
   if (!slowFile || slowFile === chordFile) errors.push("[live-video-edge] a second press while the clip was being finished lost it");
   if ((await page.evaluate(() => (window as unknown as { __recorders: MediaRecorder[] }).__recorders.length)) !== made) errors.push("[live-video-edge] a second press of Stop began another clip");
+  // and on another tab meanwhile
+  await takeOne();
+  await page.getByRole("button", { name: /^Stop$/ }).click();
+  await page.getByRole("radio", { name: "Speak" }).click();
+  await page.waitForTimeout(1600);
+  await page.getByRole("radio", { name: "Sing" }).click();
+  const awayFile = await savedFile();
+  if (!awayFile || awayFile === slowFile) errors.push("[live-video-edge] leaving Sing while the clip was being finished lost it");
   await page.evaluate(() => ((window as unknown as { __slowStop: number }).__slowStop = 0));
 
   // 7. Another language, or other words, mid-take: the player's take goes on
@@ -1093,7 +1132,7 @@ const installMidiMock = () => {
   await page.getByRole("button", { name: "Turkish" }).click();
   await page.waitForTimeout(200);
   await page.getByRole("button", { name: /^Stop$/ }).click({ timeout: 3000 }).catch(() => errors.push("[live-video-edge] choosing a language ended the take"));
-  await page.waitForFunction((old) => { const a = document.querySelector<HTMLAnchorElement>("a.chip"); return a && a.href !== old; }, slowFile, { timeout: 15000 }).catch(() => errors.push("[live-video-edge] no clip after choosing a language mid-take"));
+  await page.waitForFunction((old) => { const a = document.querySelector<HTMLAnchorElement>("a.chip"); return a && a.href !== old; }, awayFile, { timeout: 15000 }).catch(() => errors.push("[live-video-edge] no clip after choosing a language mid-take"));
   const langFile = await savedFile();
 
   // 8. The audio held by the system (a phone call) is resumed by the press; if it can't be, that's said
@@ -1115,20 +1154,74 @@ const installMidiMock = () => {
     return ctx.resume();
   });
 
+  // held in the middle of a note, the level stays where it was: that isn't a sound to wait for
+  await note(true, 60);
+  await page.waitForTimeout(400);
+  await page.evaluate(async () => {
+    const { ctx } = (window as unknown as { __chimeraEngine: { ctx: AudioContext } }).__chimeraEngine;
+    await ctx.suspend();
+    ctx.resume = () => new Promise(() => {});
+  });
+  await note(false, 60);
+  await page.getByRole("button", { name: /^Record video$/ }).click();
+  await page.waitForTimeout(100);
+  if (!(await lost.waitFor({ timeout: 4000 }).then(() => true, () => false))) errors.push("[live-video-edge] audio held mid-note: still waiting after 4 s");
+  const resume = () =>
+    page.evaluate(() => {
+      const { ctx } = (window as unknown as { __chimeraEngine: { ctx: AudioContext } }).__chimeraEngine;
+      delete (ctx as Partial<AudioContext>).resume;
+      return ctx.resume();
+    });
+  await resume();
+
+  // held during a take: it ends there, keeps what has sound, and says so; one with next to none is lost
+  await arm();
+  await note(true, 62);
+  await page.waitForTimeout(1600);
+  await page.evaluate(() => (window as unknown as { __chimeraEngine: { ctx: AudioContext } }).__chimeraEngine.ctx.suspend());
+  if (!(await page.getByText("The sound was interrupted, so the video ends there.").waitFor({ timeout: 5000 }).then(() => true, () => false))) errors.push("[live-video-edge] a take cut off by the system said nothing");
+  const cutFile = await savedFile();
+  if (!cutFile || cutFile === langFile) errors.push("[live-video-edge] a take cut off by the system wasn't kept");
+  else {
+    const s = await page.evaluate(async (u) => (await new OfflineAudioContext(1, 1, 48000).decodeAudioData(await (await fetch(u)).arrayBuffer())).duration, cutFile).catch(() => 0);
+    logs.push(`[live-video-edge] a take cut off after 1.6 s: ${s.toFixed(2)} s of sound`);
+    if (s < 1) errors.push(`[live-video-edge] the clip cut off after 1.6 s has ${s} s of sound`);
+  }
+  await note(false, 62);
+  await resume();
+  await arm();
+  await note(true, 62);
+  await page.evaluate(() => (window as unknown as { __chimeraEngine: { ctx: AudioContext } }).__chimeraEngine.ctx.suspend());
+  if (!(await lost.waitFor({ timeout: 5000 }).then(() => true, () => false))) errors.push("[live-video-edge] a take cut off at once said nothing");
+  if ((await savedFile()) !== cutFile) errors.push("[live-video-edge] a take with no sound replaced the one before it");
+  await note(false, 62);
+  await resume();
+
   // 9. The audio rebuilt for a slow device: a take ends with what it has
-  await takeOne();
+  await arm();
+  await note(true, 62);
+  await page.waitForTimeout(1300);
+  await note(false, 62);
   await page.evaluate(() => (window as unknown as { __chimeraEngine: { rebuildLighter(): Promise<void> } }).__chimeraEngine.rebuildLighter());
-  await page.waitForFunction((old) => { const a = document.querySelector<HTMLAnchorElement>("a.chip"); return a && a.href !== old; }, langFile, { timeout: 15000 }).catch(() => errors.push("[live-video-edge] a take was lost when the audio was rebuilt"));
+  await page.waitForFunction((old) => { const a = document.querySelector<HTMLAnchorElement>("a.chip"); return a && a.href !== old; }, cutFile, { timeout: 15000 }).catch(() => errors.push("[live-video-edge] a take was lost when the audio was rebuilt"));
   // and a tune cut short by it says so
   await tuneSelect.selectOption("joyful");
   await page.getByRole("button", { name: /^Record video$/ }).click();
   await page.getByRole("button", { name: /^Cancel$/ }).waitFor({ timeout: 10000 });
   await page.evaluate(() => (window as unknown as { __chimeraEngine: { rebuildLighter(): Promise<void> } }).__chimeraEngine.rebuildLighter());
   if (!(await lost.waitFor({ timeout: 5000 }).then(() => true, () => false))) errors.push("[live-video-edge] a tune's clip was lost to a rebuild without a word");
+  if (await page.getByRole("button", { name: /^Stop$/ }).count()) errors.push("[live-video-edge] the button says Stop for a song the rebuild has ended");
+  // while it's still getting ready too
+  await page.getByRole("button", { name: /^Record video$/ }).click();
+  await page.evaluate(() => (window as unknown as { __chimeraEngine: { rebuildLighter(): Promise<void> } }).__chimeraEngine.rebuildLighter());
+  await page.waitForTimeout(1500);
+  if (!(await lost.count()) && !(await page.getByRole("button", { name: /^Cancel$/ }).count())) errors.push("[live-video-edge] a tune about to be recorded was dropped by a rebuild without a word");
+  if (await page.getByRole("button", { name: /^Cancel$/ }).count()) await page.getByRole("button", { name: /^Cancel$/ }).click();
   await tuneSelect.selectOption("live");
   if (await lost.count()) errors.push("[live-video-edge] the failure message stayed after choosing another tune");
 
-  // 10. Another tab mid-take: the capture ends
+  // 10. Another tab mid-take: the capture ends, and the take is there on the way back
+  const beforeLeaving = await savedFile();
   await takeOne();
   await page.getByRole("radio", { name: "Speak" }).click();
   await page.waitForTimeout(300);
@@ -1138,9 +1231,11 @@ const installMidiMock = () => {
   // 11. Own words, then a song with its own, then Live: the next visit opens on the player's words and a
   // tune that sings them
   await page.getByRole("radio", { name: "Sing" }).click();
+  if ((await savedFile()) === beforeLeaving) errors.push("[live-video-edge] leaving Sing mid-take lost the take");
   await tuneSelect.selectOption("joyful");
   await page.locator(".lyrics textarea").fill("words of mine");
   await tuneSelect.selectOption({ label: "Daisy Bell" });
+  await page.reload({ waitUntil: "networkidle" });
   await tuneSelect.selectOption("live");
   await page.reload({ waitUntil: "networkidle" });
   const again = { words: await page.locator(".lyrics textarea").inputValue(), tune: await tuneSelect.inputValue() };

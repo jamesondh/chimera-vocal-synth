@@ -1288,8 +1288,8 @@ button.primary.large {
   text-shadow: var(--glow-blue);
 }
 
-/* in its place, with nothing to do yet */
-.chip:disabled {
+/* the clip before's Share and Save, in their place during a take */
+.act-row .chip:disabled {
   color: var(--label-quiet);
   border-color: var(--frame);
   cursor: default;
@@ -2629,13 +2629,15 @@ input[type="range"]::-moz-range-thumb {
     grid-template-areas: "act" "keys" "voice" "roll" "spec";
   }
   /* two rows, each from edge to edge: the song's button and tune, then the video and the languages */
-  .right-sing .act-row > .menu,
-  .right-sing .act-row > .cancel {
-    flex: 1 1 130px;
+  .right-sing .act-row > .menu {
+    flex-basis: 130px;
     max-width: none;
   }
   .right-sing .act-row > .chip {
     flex: 1 1 auto;
+  }
+  .right-sing .act-row > .cancel {
+    max-width: none;
   }
   .right-sing .lang-pick {
     flex: 1 1 auto;

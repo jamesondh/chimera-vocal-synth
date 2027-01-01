@@ -468,6 +468,15 @@ async function main() {
           // a whole song, recorded in real time on a CPU-drawn WebGL: slow when the machine is busy
           await page.getByRole("link", { name: /^Save$/ }).waitFor({ timeout: 90000 });
           await check("sing (running), a clip to save");
+          // Live, waiting for a note beside that clip
+          const tune = page.getByRole("combobox", { name: "Tune" });
+          if (await tune.locator("option[value=live]").count()) {
+            await tune.selectOption("live");
+            await page.getByRole("button", { name: /^Record video$/ }).click();
+            await page.getByRole("button", { name: /^Play a note…$/ }).waitFor({ timeout: 15000 });
+            await check("sing (running), Live waiting for a note");
+            await page.getByRole("button", { name: /^Cancel$/ }).click();
+          }
         }
       }
       if (m === "speak") {

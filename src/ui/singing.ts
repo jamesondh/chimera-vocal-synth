@@ -75,6 +75,9 @@ export const LIVE_TUNE = "live";
 
 const KEPT = "chimera-sing";
 
+/** a tune without words of its own */
+const isMood = (id: unknown): id is string => TUNES.some((t) => t.id === id && t.lyrics === undefined);
+
 interface OwnWords {
   lyrics: string;
   lang: Lang;
@@ -84,8 +87,8 @@ interface OwnWords {
  * the last session's words and their language, tune, tempo and key (anything missing or odd: the
  * defaults). Not in the plugin: the project keeps its words, and every instance shares this storage.
  */
-function kept(): { lyrics: string; lang: Lang; own: OwnWords | null; dialect: DialectPreset; tune: string; tempo: number; key: number } {
-  const d = { lyrics: DEFAULT_LYRICS, lang: "en" as Lang, own: null, dialect: "neutro" as DialectPreset, tune: TUNES[0].id, tempo: 1, key: 0 };
+function kept(): { lyrics: string; lang: Lang; own: OwnWords | null; dialect: DialectPreset; tune: string; mood: string; tempo: number; key: number } {
+  const d = { lyrics: DEFAULT_LYRICS, lang: "en" as Lang, own: null, dialect: "neutro" as DialectPreset, tune: TUNES[0].id, mood: TUNES[0].id, tempo: 1, key: 0 };
   if (inPlugin) return d;
   try {
     const k = JSON.parse(localStorage.getItem(KEPT) ?? "null") as Record<string, unknown> | null;
@@ -97,6 +100,7 @@ function kept(): { lyrics: string; lang: Lang; own: OwnWords | null; dialect: Di
       own: typeof own?.lyrics === "string" && typeof own.lang === "string" && Object.hasOwn(DEFAULT_LYRICS_OF, own.lang) ? { lyrics: own.lyrics, lang: own.lang } : null,
       dialect: k.dialect === "rioplatense" || k.dialect === "castellano" ? k.dialect : d.dialect,
       tune: TUNES.some((t) => t.id === k.tune) ? (k.tune as string) : d.tune,
+      mood: [k.mood, k.tune].find((m) => isMood(m)) ?? d.mood,
       tempo: typeof k.tempo === "number" && k.tempo >= 0.5 && k.tempo <= 1.5 ? k.tempo : d.tempo,
       key: typeof k.key === "number" && Math.abs(k.key) <= 12 ? Math.round(k.key) : d.key,
     };
@@ -111,9 +115,9 @@ export const DEFAULT_VIBRATO = 35;
 
 /** the player's words and their language while a demo song's are in the lyrics (kept with them: a reload would lose the player's) */
 let ownWords = atLoad.own;
-/** what the next visit opens on after Live: the last tune without words of its own (Live gives the
- *  player's words back, and a demo song would open on those) */
-let lastTune = TUNES.find((t) => t.id === atLoad.tune && t.lyrics === undefined)?.id ?? TUNES[0].id;
+/** the last tune chosen without words of its own, kept: the next visit opens on it after Live, which
+ *  gives the player's words back (a demo song would be sung to those) */
+let mood = atLoad.mood;
 
 export const useSing = create<SingState>((set, get) => ({
   lyrics: atLoad.lyrics,
@@ -185,7 +189,7 @@ export const useSing = create<SingState>((set, get) => ({
         get().setLyrics(own.lyrics);
       }
     }
-    if (song && words === undefined) lastTune = id;
+    if (isMood(id)) mood = id;
     set({ tune: id });
   },
   setTempo: (x) => set({ tempo: x }),
@@ -196,7 +200,7 @@ useSing.subscribe((s, p) => {
   if (inPlugin) return;
   if (s.lyrics === p.lyrics && s.lang === p.lang && s.dialect === p.dialect && s.tune === p.tune && s.tempo === p.tempo && s.key === p.key) return;
   try {
-    localStorage.setItem(KEPT, JSON.stringify({ lyrics: s.lyrics, lang: s.lang, own: ownWords, dialect: s.dialect, tune: s.tune === LIVE_TUNE ? lastTune : s.tune, tempo: s.tempo, key: s.key }));
+    localStorage.setItem(KEPT, JSON.stringify({ lyrics: s.lyrics, lang: s.lang, own: ownWords, dialect: s.dialect, tune: s.tune === LIVE_TUNE ? mood : s.tune, mood, tempo: s.tempo, key: s.key }));
   } catch {
     // not kept: the session still works
   }

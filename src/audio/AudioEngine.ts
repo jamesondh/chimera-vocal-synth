@@ -65,7 +65,6 @@ export class AudioEngine {
   private triedLighter = false;
   private statusListeners = new Set<() => void>();
   private rebuiltListeners = new Set<() => void>();
-  private rebuildingListeners = new Set<() => void>();
   private listeners = new Set<Listener>();
   private pendingArtic: Partial<HumanArtic> | null = null;
   private pendingTipFree: boolean | undefined;
@@ -118,8 +117,7 @@ export class AudioEngine {
 
   async start(): Promise<void> {
     if (this.ctx) {
-      // held by the browser, it may not settle (or refuse) until a gesture it likes: see `running`
-      await Promise.race([this.ctx.resume().catch(() => {}), new Promise((r) => setTimeout(r, RESUME_WAIT_MS))]);
+      await this.ctx.resume();
       return;
     }
     await this.build(FULL_RATE);
@@ -147,7 +145,6 @@ export class AudioEngine {
       throw e;
     }
     const old = this.ctx;
-    if (old) for (const l of this.rebuildingListeners) l();
     // the old engine's last telemetry mustn't read as the new one's
     if (this.node) this.node.port.onmessage = null;
     this.ctx = ctx;
@@ -264,12 +261,6 @@ export class AudioEngine {
   onRebuilt(l: () => void): () => void {
     this.rebuiltListeners.add(l);
     return () => this.rebuiltListeners.delete(l);
-  }
-
-  /** Called just before a rebuild takes the old graph down: what listens to it (a clip) ends here. */
-  onRebuilding(l: () => void): () => void {
-    this.rebuildingListeners.add(l);
-    return () => this.rebuildingListeners.delete(l);
   }
 
   /** In the plugin there's no Web Audio: the same analysers, fed with what the audio thread sends. */
