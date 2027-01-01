@@ -26,12 +26,28 @@ pub enum SourceKey {
     F0,
     /// vibrato depth (cents): singers let it bloom a few hundred ms into a held note
     Vibrato,
-    /// pressed phonation 0..1 on top of the performer's tension: a shorter open phase and a
-    /// sharper closure (Korean's tense consonants)
+    /// 0..1 contribution of progressive front-to-back vocal fold contact
+    Contact,
+    /// 0..1 irregular, shorter pulses at a creaky release
+    Creak,
+    /// 0..1 of aspiration spread over the epilarynx rather than at one point.
+    Aspiration,
+    /// 0..1 inward bias of the side walls at the throat–mouth junction
+    Fauces,
+    /// 0..1 pressed phonation on top of the performer's tension: a shorter open phase and a sharper
+    /// closure (Korean's tense consonants)
     Press,
 }
 
-pub const N_SOURCE: usize = 6;
+pub const N_SOURCE: usize = 10;
+
+impl SourceKey {
+    const ALL: [Self; N_SOURCE] = [
+        Self::Abduction, Self::Closure, Self::Breath, Self::F0, Self::Vibrato, Self::Contact, Self::Creak, Self::Aspiration,
+        Self::Fauces, Self::Press,
+    ];
+}
+
 /// Articulators then source channels.
 pub const N_CONTROL: usize = N_ARTIC + N_SOURCE;
 
@@ -42,7 +58,7 @@ pub enum ControlKey {
     Source(SourceKey),
 }
 
-pub const SOURCE_NAMES: [&str; N_SOURCE] = ["abduction", "closure", "breath", "f0", "vibrato", "press"];
+pub const SOURCE_NAMES: [&str; N_SOURCE] = ["abduction", "closure", "breath", "f0", "vibrato", "contact", "creak", "aspiration", "fauces", "press"];
 
 impl ControlKey {
     pub const ABDUCTION: ControlKey = ControlKey::Source(SourceKey::Abduction);
@@ -50,6 +66,11 @@ impl ControlKey {
     pub const BREATH: ControlKey = ControlKey::Source(SourceKey::Breath);
     pub const F0: ControlKey = ControlKey::Source(SourceKey::F0);
     pub const VIBRATO: ControlKey = ControlKey::Source(SourceKey::Vibrato);
+
+    pub const CONTACT: ControlKey = ControlKey::Source(SourceKey::Contact);
+    pub const CREAK: ControlKey = ControlKey::Source(SourceKey::Creak);
+    pub const ASPIRATION: ControlKey = ControlKey::Source(SourceKey::Aspiration);
+    pub const FAUCES: ControlKey = ControlKey::Source(SourceKey::Fauces);
     pub const PRESS: ControlKey = ControlKey::Source(SourceKey::Press);
 
     #[inline]
@@ -63,7 +84,7 @@ impl ControlKey {
         if i < N_ARTIC {
             ControlKey::Artic(ArticKey::ALL[i])
         } else {
-            ControlKey::Source([SourceKey::Abduction, SourceKey::Closure, SourceKey::Breath, SourceKey::F0, SourceKey::Vibrato, SourceKey::Press][i - N_ARTIC])
+            ControlKey::Source(SourceKey::ALL[i - N_ARTIC])
         }
     }
     pub fn name(self) -> &'static str {
@@ -294,7 +315,7 @@ pub struct GestureScore {
     gestures: Vec<Gesture>,
     /// end time of the latest gesture (s)
     pub end: f64,
-    /// gestures refused because the score was full
+    /// gestures refused: the score was full, or they were past what one schedule takes
     pub dropped: u64,
 }
 
@@ -327,6 +348,17 @@ impl GestureScore {
         }
     }
 
+    /// Gestures `add` takes before it drops.
+    pub fn room(&self) -> usize {
+        Self::CAPACITY - self.gestures.len()
+    }
+
+    /// Count `n` gestures as dropped without looking at them: a plan's rest, past the room or past
+    /// what one schedule takes.
+    pub fn refuse(&mut self, n: usize) {
+        self.dropped += n as u64;
+    }
+
     pub fn clear(&mut self) {
         self.gestures.clear();
         self.end = 0.0;
@@ -356,6 +388,13 @@ impl GestureScore {
             end = js_max(end, g.end());
         }
         self.end = end;
+    }
+
+    /// Give every vibrato gesture already scheduled a new depth (cents): the plans bake it in.
+    pub fn set_vibrato(&mut self, cents: f64) {
+        for g in self.gestures.iter_mut().filter(|g| g.targets.has(ControlKey::VIBRATO)) {
+            g.targets.set(ControlKey::VIBRATO, cents);
+        }
     }
 
     /// Drop gestures that have fully finished before time t.

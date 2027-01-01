@@ -22,6 +22,15 @@ fn ipa(s: &[Segment]) -> String {
     s.iter().map(|x| x.ipa.as_str()).collect()
 }
 
+/// `Phrase` moved to `phonetics::Phrase`; the old `english::Phrase` path is re-exported so callers
+/// that named it keep compiling.
+#[test]
+fn the_english_phrase_path_still_names_the_shared_type() {
+    let old: Option<chimera::phonetics::english::Phrase> = None;
+    let shared: Option<chimera::phonetics::Phrase> = old;
+    assert!(shared.is_none());
+}
+
 #[test]
 fn dictionary_words_with_stress_and_allophones() {
     let p = &g2p().to_phrases("Hello world")[0];
@@ -134,4 +143,135 @@ fn possessive_dictionary_stems_do_not_fall_back_to_rules() {
 
     // Without a loaded dictionary, rule fallback stays unchanged
     assert_eq!(ipa(&EnglishG2P::new().word("silicon's", false)), "saɪlaɪkɑns");
+}
+
+#[test]
+fn curly_apostrophes_agree_across_word_speak_and_sing() {
+    use chimera::phonetics::syllables::lyrics_to_syllables;
+
+    let g = g2p();
+    let speak_ipa = |text: &str| {
+        let segs: Vec<_> = g.to_phrases(text).into_iter().flat_map(|p| p.segments).collect();
+        ipa(&segs)
+    };
+    let sing_ipa = |text: &str| {
+        lyrics_to_syllables(text, g)
+            .into_iter()
+            .flat_map(|s| s.onset.into_iter().chain(std::iter::once(s.nucleus)).chain(s.coda))
+            .map(|s| s.ipa)
+            .collect::<String>()
+    };
+
+    // Curly apostrophes (`’`, U+2019) match straight `'` everywhere, and direct `word()` agrees
+    // with Speak and Sing across curly possessives, quotes, and the `main`-parity cases.
+    for (curly, ascii) in [
+        ("silicon’s", "silicon's"),
+        ("memory’s", "memory's"),
+        ("quartz’s", "quartz's"),
+        ("cobalt’s", "cobalt's"),
+        ("womens’", "womens'"),
+        ("don’t", "don't"),
+        ("great-grandmother’s", "great-grandmother's"),
+        ("born-silicon’s", "born-silicon's"),
+        ("sub-womens’", "sub-womens'"),
+        ("’round-the-womens’-wear", "'round-the-womens'-wear"),
+    ] {
+        assert_eq!(ipa(&g.word(curly, false)), ipa(&g.word(ascii, false)), "word({curly}) vs word({ascii})");
+        assert_eq!(speak_ipa(curly), speak_ipa(ascii), "Speak({curly}) vs Speak({ascii})");
+        assert_eq!(sing_ipa(curly), sing_ipa(ascii), "Sing({curly}) vs Sing({ascii})");
+    }
+
+    for text in [
+        "‘silicon’s’",
+        "‘hello’",
+        "‘womens’",
+        "‘sub-womens’",
+        "‘sub-womens’-",
+        "-'sub-womens'",
+        "'womens'",
+        "'bargees'",
+        "‘bargees’",
+        "'round-the-womens'-wear",
+        "’round-the-womens’-wear",
+        "‘sub’-womens’",
+        "sub-womens'",
+    ] {
+        let want = ipa(&g.word(text, false));
+        assert_eq!(speak_ipa(text), want, "Speak vs word({text})");
+        assert_eq!(sing_ipa(text), want, "Sing vs word({text})");
+    }
+
+    // Quoted hyphenated compounds stay on `main`'s existing Sing behavior.
+    assert_eq!(sing_ipa("'sub-womens'"), "sʌbwɪmənz");
+    assert_eq!(sing_ipa("'sub'-womens'"), "sʌbwɪmənz");
+    assert_eq!(sing_ipa("’round-the-womens’"), "ɹaʊndðəwɪmənz");
+
+    // Sing keeps `‘` out of English's tokeniser, so mixed-script inputs and chip text stay
+    // identical to `main`.
+    for (quoted, plain) in [
+        ("‘nǐ’", "nǐ"),
+        ("‘‘nǐ’", "nǐ"),
+        ("‘-nǐ’", "nǐ"),
+        ("‘ni3’", "ni3"),
+        ("hello-‘ni3’", "hello ni3"),
+        ("hello‘nǐ’", "hello nǐ"),
+        ("в ‘доме’", "в доме"),
+        ("‘crème’", "crème"),
+    ] {
+        // Compare sounds and syllable metadata only: `‘crème’` keeps the trailing `'` in its
+        // displayed chip (`me'`) while plain `crème` displays `me` (both matching `main`).
+        let strip_text = |s: &str| {
+            lyrics_to_syllables(s, g)
+                .into_iter()
+                .map(|mut sy| {
+                    sy.text.clear();
+                    sy
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(strip_text(quoted), strip_text(plain), "Sing({quoted}) vs Sing({plain})");
+    }
+    let hello_chips: Vec<String> = lyrics_to_syllables("‘hello!’", g).into_iter().map(|s| s.text).collect();
+    assert_eq!(hello_chips, ["hel", "lo"]);
+}
+
+#[path = "english/california.rs"]
+mod california;
+
+/// A number's own point, comma or colon doesn't end a phrase ("Pi is three. Fourteen."), and any
+/// other keeps its pause.
+#[test]
+fn numbers_are_said_whole() {
+    let g2p = EnglishG2P::new();
+    for (text, said) in [
+        ("Pi is 3.14.", "pi is three point one four"),
+        ("3.05", "three point zero five"),
+        ("1.5 million", "one point five million"),
+        ("Turn it down 0.5 dB", "turn it down zero point five db"),
+        ("1,234 people", "one thousand two hundred thirty four people"),
+        ("1,000,000", "one million"),
+        ("12,034,005.6", "twelve million thirty four thousand five point six"),
+        ("at 12:30.", "at twelve thirty"),
+        ("at 9:05 or 15:00", "at nine o five or fifteen"),
+        ("$100.50, $1.25 billion", "one hundred point five zero | one point two five billion"),
+        // not one number: as before
+        ("1,2,3", "one | two | three"),
+        ("16:9", "sixteen | nine"),
+        ("12:75", "twelve | seventy five"),
+        ("10:30:15", "ten | thirty | fifteen"),
+        ("3,05", "three | five"),
+        ("2024,100", "two thousand twenty four | one hundred"),
+        ("I have 7. 8 left", "i have seven | eight left"),
+        ("7.", "seven"),
+        ("0,125", "zero | one hundred twenty five"),
+        ("24:15", "twenty four | fifteen"),
+        ("1.02.3", "one | two | three"),
+        ("31.12.2026", "thirty one | twelve | two thousand twenty six"),
+        ("1,000,000,000,000,000", "one | zero | zero | zero | zero | zero"),
+    ] {
+        let phrases: Vec<String> = g2p.to_phrases(text).iter().map(|p| p.words.join(" ")).collect();
+        assert_eq!(phrases.join(" | "), said, "{text}");
+    }
+    let (_, words) = g2p.speak_words("3.14 1,234 12:30");
+    assert_eq!(words.join(" "), "three point one four one thousand two hundred thirty four twelve thirty");
 }

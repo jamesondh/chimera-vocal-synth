@@ -10,7 +10,7 @@
 //! tense ㄲ ㄸ ㅃ ㅉ are voiceless, unaspirated and tense (Segment::tense: the larynx constricted
 //! and raised, the folds snapping shut at the release). Lax stops aspirate briefly word-initially
 //! and aspirated ones long (Segment::vot); lax stops are voiced between voiced sounds. The
-//! fricatives split the same way: lax ㅅ is aspirated, tense ㅆ is tense.
+//! fricatives split the same way: lax ㅅ has a breath after it (Segment::vot), tense ㅆ is tense.
 //! ㅈ ㅊ ㅉ are alveolo-palatal [tɕ], and ㅅ ㅆ before [i] or [j] are [ɕ].
 //!
 //! A block may also be typed as its letters, conjoining jamo (decomposed text, NFD): modern ones
@@ -224,13 +224,16 @@ fn join(a: &mut Block, b: &mut Block) {
 /// onset times of about 90, 45 and 10 ms). Between voiced sounds a lax stop is voiced.
 const ASPIRATED_VOT: f64 = 0.09;
 const LAX_VOT: f64 = 0.045;
+/// Lax ㅅ: the voice comes back this long after the constriction opens (s), 25 ms later than after
+/// other fricatives: a breath of [h].
+const LAX_S_VOT: f64 = 0.052;
 
 /// How an initial is said: its IPA, whether it aspirates and for how long (s), and whether it is
 /// tense (a stiff, constricted larynx: Segment::tense).
 type Onset = (&'static str, Option<bool>, Option<f64>, bool);
 
-/// An initial → how it is said. Lax ㅅ is aspirated too: a breath of [h] between its frication and
-/// the vowel (사다 [sʰada]), where tense ㅆ goes straight into a pressed vowel (싸다 [s͈ada]).
+/// An initial → how it is said. Lax ㅅ has a breath of [h] before the vowel
+/// (사다 [sʰada]), where tense ㅆ goes straight into a pressed vowel (싸다 [s͈ada]).
 fn onset_ipa(o: char, voiced_before: bool, front: bool, after_l: bool) -> Onset {
     let lax = |voiced: &'static str, voiceless: &'static str| {
         if voiced_before {
@@ -256,7 +259,7 @@ fn onset_ipa(o: char, voiced_before: bool, front: bool, after_l: bool) -> Onset 
         'ㅈ' => lax("dʑ", "tɕ"),
         'ㅊ' => aspirated("tɕ"),
         'ㅉ' => tense("tɕ"),
-        'ㅅ' => (sibilant, Some(true), None, false),
+        'ㅅ' => (sibilant, None, Some(LAX_S_VOT), false),
         'ㅆ' => tense(sibilant),
         'ㅎ' if voiced_before => plain("ɦ"),
         'ㅎ' => plain("h"),
