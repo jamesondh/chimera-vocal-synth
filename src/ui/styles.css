@@ -1288,6 +1288,13 @@ button.primary.large {
   text-shadow: var(--glow-blue);
 }
 
+/* the clip before's Share and Save, in their place during a take */
+.act-row .chip:disabled {
+  color: var(--label-quiet);
+  border-color: var(--frame);
+  cursor: default;
+}
+
 /* the lit state says so in shape as well as colour: a small square before the label */
 .chip.on::before,
 .chip[aria-pressed="true"]::before,
@@ -1378,6 +1385,11 @@ button.primary.large {
   cursor: pointer;
 }
 
+/* Live's Record video: as wide as its widest words, so the bar beside it stays still */
+.act-primary.take {
+  min-width: 186px;
+}
+
 .act-primary:hover {
   background: rgba(255, 179, 64, 0.14);
 }
@@ -1389,6 +1401,14 @@ button.primary.large {
 .act-primary:disabled {
   opacity: 0.6;
   cursor: progress;
+}
+
+/* it waits for the player, not for the computer */
+.act-primary.armed:disabled {
+  opacity: 1;
+  cursor: default;
+  background: none;
+  box-shadow: none;
 }
 
 .act-icon {
@@ -2562,10 +2582,16 @@ input[type="range"]::-moz-range-thumb {
 .right-sing .act-row {
   gap: 10px;
 }
-.right-sing .act-row > .menu {
+.right-sing .act-row > .menu,
+.right-sing .act-row > .cancel {
   flex: 1 1 150px;
   min-width: 0;
   max-width: 220px;
+}
+/* Live is a short name: room for Share and Save in the same row, so the keys stay put */
+.right-sing .act-row > .take ~ .menu,
+.right-sing .act-row > .take ~ .cancel {
+  flex-basis: 90px;
 }
 .right-sing .act-row > .menu select {
   flex: 1 1 auto;
@@ -2609,6 +2635,9 @@ input[type="range"]::-moz-range-thumb {
   }
   .right-sing .act-row > .chip {
     flex: 1 1 auto;
+  }
+  .right-sing .act-row > .cancel {
+    max-width: none;
   }
   .right-sing .lang-pick {
     flex: 1 1 auto;

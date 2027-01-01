@@ -24,8 +24,10 @@ function pickType(): string | null {
  */
 export const recording = {
   owner: null as Clip | null,
+  /** a live recording waits for its first note: the face is clean already, or the clip opens on readouts */
+  armed: false,
   get on(): boolean {
-    return this.owner !== null;
+    return this.owner !== null || this.armed;
   },
 };
 
@@ -42,15 +44,20 @@ export class Clip {
   private video: MediaStreamTrack[] = [];
   /** settles once the recorder has stopped, however it stopped (stop(), cancel(), or a failure) */
   private ended!: Promise<void>;
-  /** the recorder reported an error: what it holds isn't a whole clip */
+  /** the recorder reported an error, or stopped by itself: what it holds isn't a whole clip */
   private failed = false;
+  /** stop() or cancel() was called: the recorder didn't stop by itself */
+  private stopping = false;
+  private onFail?: () => void;
 
   /**
    * Starts recording `source()`, read every frame (the face's canvas changes when 2D/3D is
-   * toggled); throws (having let go of everything it took) if the browser can't.
+   * toggled); throws (having let go of everything it took) if the browser can't. `onFail`: the
+   * recorder stopped by itself.
    */
-  constructor(source: () => HTMLCanvasElement | null, audio: MediaStream) {
+  constructor(source: () => HTMLCanvasElement | null, audio: MediaStream, onFail?: () => void) {
     this.type = pickType()!;
+    this.onFail = onFail;
     recording.owner = this;
     try {
       this.begin(source, audio);
@@ -88,7 +95,9 @@ export class Clip {
     this.ended = new Promise((resolve) => {
       this.rec.onstop = () => {
         this.release();
+        if (!this.stopping) this.failed = true;
         resolve();
+        if (!this.stopping) this.onFail?.();
       };
     });
     this.rec.start(500);
@@ -96,6 +105,9 @@ export class Clip {
 
   /** Finish: the clip as a file named `name` (the extension is added); rejects if the recorder failed. */
   async stop(name: string): Promise<File> {
+    // stopped by itself, and its event hasn't come yet
+    if (this.rec.state === "inactive" && !this.stopping) this.failed = true;
+    this.stopping = true;
     cancelAnimationFrame(this.raf);
     // the face screens show their measurements again now, not when the browser hands the file over
     if (recording.owner === this) recording.owner = null;
@@ -108,6 +120,7 @@ export class Clip {
 
   /** Throw it away. */
   cancel(): void {
+    this.stopping = true;
     if (this.rec.state !== "inactive") this.rec.stop();
     this.release();
   }

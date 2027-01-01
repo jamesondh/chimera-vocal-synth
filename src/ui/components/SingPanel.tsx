@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { inPlugin } from "../../audio/pluginBridge.ts";
 import { useStore } from "../store.ts";
-import { useSing, playTune, stopSinging, soundingSyllable, sungNow, ensureDictionary } from "../singing.ts";
+import { useSing, soundingSyllable, sungNow, ensureDictionary, LIVE_TUNE } from "../singing.ts";
+import { armLive, cancelLive, clearProblem, finishLive, leaveSing, sing, stop, useTake } from "../take.ts";
 import { TUNE_MENU } from "../../song/tunes.ts";
-import { engine } from "../../audio/AudioEngine.ts";
-import { canRecord, Clip } from "../../song/record.ts";
+import { canRecord } from "../../song/record.ts";
 import { mouthWords } from "../mouthWords.ts";
 import { V } from "../colors.ts";
 import { Keys, MidiButton } from "./Keys.tsx";
@@ -185,116 +185,86 @@ function SongControls() {
  * Sing's main button: sing the lyrics to the chosen tune, or stop. A song getting ready (audio
  * starting, the dictionary loading) counts as playing: Stop cancels it, and choosing another tune
  * replaces it. Record video sings it again into a clip of the face screen (Share and Save once it's done).
+ * With Live chosen the button is Record video: it waits for the first note of the player's own (the
+ * keys here, the computer's or MIDI) and records until Stop.
  */
 function SingActions() {
-  const start = useStore((s) => s.start);
   const playing = useSing((s) => s.playing);
   const tune = useSing((s) => s.tune);
   const setTune = useSing((s) => s.setTune);
-  const [pending, setPending] = useState(false);
-  const [recording, setRecording] = useState(false);
-  const [clip, setClip] = useState<{ file: File; url: string } | null>(null);
-  /** bumped by every start and stop: a start still waiting no longer counts */
-  const request = useRef(0);
-  /** bumped by every Record video: a clip still being finished for an earlier one isn't offered */
-  const take = useRef(0);
-  /** the clip recording now, if any (one at a time) */
-  const recorder = useRef<Clip | null>(null);
-  // the audio must be running: if it failed to start, nothing is planned and the error shows
-  const ready = async () => {
-    await start();
-    if (!useStore.getState().started) throw new Error("no audio");
+  const { take, pending, clip, problem } = useTake();
+  const isLive = tune === LIVE_TUNE;
+  const recording = take === "recording";
+  useEffect(() => leaveSing, []);
+  const press = () => {
+    if (!isLive) return playing || pending ? stop() : sing(tune);
+    // not `take`: a second press can come before the next render
+    if (useTake.getState().take === "recording") finishLive();
+    else void armLive();
   };
-  const drop = () => {
-    recorder.current?.cancel();
-    recorder.current = null;
-    setRecording(false);
-  };
-  // the clip's life is the tune's run: it starts as the tune is sent (never for a start that was
-  // cancelled), is saved when it's sung to the end, and goes when it's stopped from anywhere
-  const sing = (id: string, record = false) => {
-    const n = ++request.current;
-    const k = record ? ++take.current : take.current;
-    drop();
-    setPending(true);
-    let mine: Clip | null = null;
-    const hooks = !record
-      ? {}
-      : {
-          onStart: () => {
-            const face = () => document.querySelector<HTMLCanvasElement>(".screen.left canvas");
-            const audio = engine.recordStream();
-            if (n !== request.current || !face() || !audio) throw new Error("not recording");
-            mine = recorder.current = new Clip(face, audio);
-            setRecording(true);
-            setClip(null);
-          },
-          onEnd: () => {
-            const c = mine;
-            if (!c || recorder.current !== c) return;
-            recorder.current = null;
-            setRecording(false);
-            c.stop(`chimera-${id}`)
-              .then((file) => take.current === k && setClip({ file, url: URL.createObjectURL(file) }))
-              .catch((e) => console.warn("Record video:", e));
-          },
-          onStop: () => {
-            if (mine && recorder.current === mine) drop();
-          },
-        };
-    // a clip waits for the last sound (the song this one replaces) to die away, or it opens on its tail
-    const go = record ? async () => (await ready(), await engine.quiet()) : ready;
-    playTune(id, useStore.getState().body, go, hooks, useStore.getState().register)
-      .catch(() => {})
-      .finally(() => request.current === n && setPending(false));
-  };
-  const stop = () => {
-    request.current++; // the song getting ready, if any, no longer counts
-    setPending(false);
-    stopSinging(); // its run's onStop drops the clip
-    drop();
-  };
-  useEffect(() => () => void (clip && URL.revokeObjectURL(clip.url)), [clip]);
-  // leaving Sing: nothing still starting may begin a clip, and one recording goes
-  useEffect(
-    () => () => {
-      request.current++;
-      take.current++;
-      recorder.current?.cancel();
-      recorder.current = null;
-    },
-    [],
-  );
-  const press = () => (playing || pending ? stop() : sing(tune));
   const share = clip && typeof navigator.canShare === "function" && navigator.canShare({ files: [clip.file] });
+  /** the chips of the clip before this take: they hold their place, and can't be taken for this one's */
+  const older = take !== "idle";
   return (
-    <ActionBar label="Song" onSpace={press} above={<Lyrics />}>
-      <PrimaryButton label="Sing" playing={(!!playing || pending) && !recording} busy={recording ? "Recording…" : null} onClick={press} />
-      <Menu
-        label="Tune"
-        icon="note"
-        value={tune}
-        options={TUNE_MENU.map(({ tune: t, group }) => ({ value: t.id, label: t.name, group }))}
-        onChange={(id) => {
-          setTune(id);
-          if ((playing || pending) && !recording) sing(id);
-        }}
-      />
-      {canRecord() && (
-        <Chip toggle={false} onClick={() => (recording ? stop() : sing(tune, true))} title="Sing it again and record the face into a video">
-          {recording ? "Cancel" : "Record video"}
+    <ActionBar
+      label="Song"
+      onSpace={press}
+      above={<Lyrics />}
+      error={problem}
+    >
+      {isLive ? (
+        <PrimaryButton
+          className={take === "armed" ? "take armed" : "take"}
+          label="Record video"
+          icon="breath"
+          playing={recording}
+          busy={{ idle: null, arming: "Starting…", armed: "Play a note…", recording: null, finishing: "Finishing…" }[take]}
+          title={recording ? "Stop and finish the video" : "Records the face into a video from the first note you play"}
+          onClick={press}
+        />
+      ) : (
+        <PrimaryButton label="Sing" playing={(!!playing || pending) && !recording} busy={recording ? "Recording…" : null} onClick={press} />
+      )}
+      {isLive && take !== "idle" ? (
+        // in the menu's place, so nothing moves as the player reaches for the keys
+        <Chip toggle={false} className="cancel" onClick={cancelLive} title="Throw this recording away">
+          Cancel
+        </Chip>
+      ) : (
+        <Menu
+          label="Tune"
+          icon="note"
+          value={tune}
+          // Live is there to record: a browser that can't has no use for it
+          options={[...(canRecord() ? [{ value: LIVE_TUNE, label: "Live" }] : []), ...TUNE_MENU.map(({ tune: t, group }) => ({ value: t.id, label: t.name, group }))]}
+          onChange={(id) => {
+            clearProblem();
+            if (id === LIVE_TUNE) stop();
+            setTune(id);
+            if (id !== LIVE_TUNE && (playing || pending) && !recording) sing(id);
+          }}
+        />
+      )}
+      {!isLive && canRecord() && (
+        <Chip toggle={false} onClick={() => (recording ? stop() : sing(tune, true))} disabled={take === "finishing"} title="Sing it again and record the face into a video">
+          {recording ? "Cancel" : take === "finishing" ? "Finishing…" : "Record video"}
         </Chip>
       )}
       {clip && share && (
-        <Chip toggle={false} tone="amber" onClick={() => void navigator.share({ files: [clip.file] }).catch(() => {})}>
+        <Chip toggle={false} tone="amber" disabled={older} onClick={() => void navigator.share({ files: [clip.file] }).catch(() => {})}>
           Share
         </Chip>
       )}
-      {clip && (
-        <a className="chip" href={clip.url} download={clip.file.name}>
-          Save
-        </a>
-      )}
+      {clip &&
+        (older ? (
+          <Chip toggle={false} disabled>
+            Save
+          </Chip>
+        ) : (
+          <a className="chip" href={clip.url} download={clip.file.name}>
+            Save
+          </a>
+        ))}
       <LyricsLang />
     </ActionBar>
   );

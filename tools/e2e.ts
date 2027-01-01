@@ -725,6 +725,7 @@ for (const slowAt of ["48000", "any", "48000-gesture"]) {
   if (mid.live) errors.push(`[video-breaks] the capture kept running after the recorder failed (${mid.live} live track(s))`);
   if (!mid.readouts) errors.push("[video-breaks] the face kept hiding its measurements after the recorder failed");
   if (save) errors.push("[video-breaks] a failed recording was offered to save");
+  if (!(await page.getByText("The recording failed. Try again.").count())) errors.push("[video-breaks] a recorder that failed mid-song said nothing");
   if (unhandled) errors.push(`[video-breaks] ${unhandled} unhandled rejection(s)`);
   await page.close();
 }
@@ -786,9 +787,528 @@ for (const slowAt of ["48000", "any", "48000-gesture"]) {
   await page.waitForTimeout(500);
   const readouts = await page.evaluate(() => (window as unknown as { __texts: string[] }).__texts.some((t) => /^RING O/.test(t)));
   const sing = await page.getByRole("button", { name: /^(Sing|Stop)$/ }).count();
+  if (!(await page.getByText("The recording failed. Try again.").count())) errors.push("[video-fails] a recording that couldn't start said nothing");
   logs.push(`[video-fails] after a recorder that won't start: readouts ${readouts}, Sing button ${sing}`);
   if (!readouts) errors.push("[video-fails] the face kept hiding its readouts after a recording failed to start");
   if (!sing) errors.push("[video-fails] the Sing button didn't come back after a recording failed to start");
+  await page.close();
+}
+
+const installLiveRecSpy = () => {
+  const w = window as unknown as {
+    __recorders: MediaRecorder[];
+    __texts: string[];
+    /** ms the browser takes to finish a file after stop() */
+    __slowStop: number;
+  };
+  w.__recorders = [];
+  w.__texts = [];
+  w.__slowStop = 0;
+  const Rec = window.MediaRecorder;
+  window.MediaRecorder = class extends Rec {
+    constructor(...a: ConstructorParameters<typeof Rec>) {
+      super(...a);
+      w.__recorders.push(this);
+    }
+    override stop() {
+      if (w.__slowStop) setTimeout(() => super.stop(), w.__slowStop);
+      else super.stop();
+    }
+  };
+  const fill = CanvasRenderingContext2D.prototype.fillText;
+  CanvasRenderingContext2D.prototype.fillText = function (this: CanvasRenderingContext2D, t: string, ...a: [number, number]) {
+    if (w.__texts.length < 5000) w.__texts.push(t);
+    return fill.call(this, t, ...a);
+  };
+};
+
+const installMidiMock = () => {
+  const w = window as unknown as {
+    __midiTest: {
+      noteOn: (m: number, v?: number) => void;
+      noteOff: (m: number) => void;
+    };
+  };
+  const input: { id: string; name: string; state: "connected" | "disconnected"; onmidimessage: ((e: { data: Uint8Array }) => void) | null } = {
+    id: "dev-1",
+    name: "Test Keys",
+    state: "connected",
+    onmidimessage: null,
+  };
+  const inputs = new Map([["dev-1", input]]);
+  const access: { inputs: typeof inputs; onstatechange: (() => void) | null } = { inputs, onstatechange: null };
+  (navigator as unknown as { requestMIDIAccess: () => Promise<typeof access> }).requestMIDIAccess = async () => access;
+  w.__midiTest = {
+    noteOn: (m: number, v = 96) => input.onmidimessage?.({ data: new Uint8Array([0x90, m, v]) }),
+    noteOff: (m: number) => input.onmidimessage?.({ data: new Uint8Array([0x80, m, 0]) }),
+  };
+};
+
+// Sing with Live selected on a phone (no MIDI): Live is always in the Tune menu, Sing stays the
+// main button until Live is picked, Record video arms silently with a clean face, starts on the
+// first on-screen key press, and Stop mid-take exports the clip via Save.
+{
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, acceptDownloads: true });
+  page.on("console", (m) => m.type() === "error" && errors.push(`[live-video] ${m.text()}`));
+  page.on("pageerror", (e) => errors.push(`[live-video] pageerror: ${e.message}`));
+  await page.addInitScript(installLiveRecSpy);
+  await page.goto(url, { waitUntil: "networkidle" });
+  const tuneSelect = page.getByRole("combobox", { name: "Tune" });
+  if ((await tuneSelect.locator("option", { hasText: "Live" }).count()) !== 1) errors.push("[live-video] Live option missing from Tune menu");
+  if ((await tuneSelect.inputValue()) === "live") errors.push("[live-video] Live should not be selected by default");
+  if ((await page.getByRole("button", { name: /^Sing$/ }).count()) !== 1) errors.push("[live-video] Sing main button missing before picking Live");
+  await tuneSelect.selectOption("live");
+  if ((await page.getByRole("button", { name: /^Sing$/ }).count()) !== 0) errors.push("[live-video] Sing button still shown in Live mode");
+  await page.locator(".lyrics textarea").fill("one two three");
+  await page.locator(".lyrics .syl").nth(1).click();
+  if ((await page.locator(".lyrics .syl.next").textContent())?.trim() !== "two") errors.push("[live-video] clicking second syllable did not move cursor");
+  await page.getByRole("button", { name: /^Record video$/ }).click();
+  await page.getByRole("button", { name: /^Play a note…$/ }).waitFor({ timeout: 10000 });
+  if ((await page.locator(".lyrics .syl.next").textContent())?.trim() !== "one") errors.push("[live-video] Record video did not reset lyrics cursor to start");
+  await page.getByRole("button", { name: /^Cancel$/ }).waitFor({ timeout: 5000 });
+  await page.waitForTimeout(500);
+  await page.evaluate(() => ((window as unknown as { __texts: string[] }).__texts = []));
+  await page.waitForTimeout(250);
+  const armed = await page.evaluate(() => {
+    const w = window as unknown as { __recorders: MediaRecorder[]; __texts: string[]; __chimeraEngine: { level(): number } };
+    return { recorders: w.__recorders.length, rms: w.__chimeraEngine.level(), readouts: w.__texts.some((t) => /^RING O/.test(t)) };
+  });
+  if (armed.recorders !== 0) errors.push(`[live-video] made ${armed.recorders} recorders while waiting for a note`);
+  if (armed.rms >= 0.003) errors.push(`[live-video] built-in sound played while armed (rms ${armed.rms})`);
+  if (armed.readouts) errors.push("[live-video] face readouts stayed visible while armed");
+
+  const pressKey = async (idx: number, holdMs: number) => {
+    const key = page.locator(".keys .key.white").nth(idx);
+    await key.scrollIntoViewIfNeeded();
+    const box = (await key.boundingBox())!;
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height * 0.75);
+    await page.mouse.down();
+    await page.waitForTimeout(holdMs);
+    await page.mouse.up();
+  };
+
+  const firstKey = page.locator(".keys .key.white").nth(2);
+  await firstKey.scrollIntoViewIfNeeded();
+  const firstBox = (await firstKey.boundingBox())!;
+  await page.mouse.move(firstBox.x + firstBox.width / 2, firstBox.y + firstBox.height * 0.75);
+  await page.mouse.down();
+  await page.getByRole("button", { name: /^Stop$/ }).waitFor({ timeout: 5000 });
+  await page.waitForTimeout(450);
+  await page.evaluate(() => ((window as unknown as { __texts: string[] }).__texts = []));
+  await page.waitForTimeout(250);
+  await page.screenshot({ path: `${outDir}/live-video-recording.png` });
+  const recState = await page.evaluate(() => {
+    const w = window as unknown as { __recorders: MediaRecorder[]; __texts: string[]; __chimeraEngine: { level(): number } };
+    return { recorders: w.__recorders.length, state: w.__recorders[0]?.state ?? null, rms: w.__chimeraEngine.level(), readouts: w.__texts.some((t) => /^RING O/.test(t)) };
+  });
+  await page.mouse.up();
+  if (recState.recorders !== 1 || recState.state !== "recording") errors.push(`[live-video] bad recorder state on first note: ${JSON.stringify(recState)}`);
+  if (recState.rms <= 0.005) errors.push(`[live-video] on-screen key made no sound while recording (rms ${recState.rms})`);
+  if (recState.readouts) errors.push("[live-video] face readouts stayed visible while recording");
+
+  await pressKey(4, 450);
+  await page.getByRole("button", { name: /^Stop$/ }).click();
+  const save = page.getByRole("link", { name: /^Save$/ });
+  const saved = await save.waitFor({ timeout: 15000 }).then(() => true, () => false);
+  if (!saved) errors.push("[live-video] Stop never offered a clip to save");
+  else {
+    const [dl] = await Promise.all([page.waitForEvent("download"), save.click()]);
+    const size = (await (await dl.createReadStream()).toArray()).reduce((n, b: Buffer) => n + b.length, 0);
+    logs.push(`[live-video] clip ${dl.suggestedFilename()}: ${size} bytes`);
+    if (!/^chimera-live\.(mp4|webm)$/.test(dl.suggestedFilename())) errors.push(`[live-video] unexpected filename ${dl.suggestedFilename()}`);
+    if (size < 10000) errors.push(`[live-video] clip nearly empty (${size} bytes)`);
+  }
+  await page.evaluate(() => ((window as unknown as { __texts: string[] }).__texts = []));
+  await page.waitForTimeout(350);
+  const readoutsBack = await page.evaluate(() => (window as unknown as { __texts: string[] }).__texts.some((t) => /^RING O/.test(t)));
+  if (!readoutsBack) errors.push("[live-video] face readouts never came back after Stop");
+  await page.close();
+}
+
+// Live video edge cases (with MIDI connected): connecting MIDI does not auto-switch away from Sing,
+// Cancel while waiting, simultaneous chord starts one recorder + Stop mid-take, and Cancel while recording.
+{
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, acceptDownloads: true });
+  page.on("console", (m) => m.type() === "error" && errors.push(`[live-video-edge] ${m.text()}`));
+  page.on("pageerror", (e) => errors.push(`[live-video-edge] pageerror: ${e.message}`));
+  await page.addInitScript(installLiveRecSpy);
+  await page.addInitScript(installMidiMock);
+  await page.goto(url, { waitUntil: "networkidle" });
+  await page.getByRole("button", { name: /^MIDI$/ }).click();
+  await page.getByRole("button", { name: /^MIDI: Test Keys$/ }).waitFor({ timeout: 5000 });
+  // connecting starts the audio, and the button reads Starting… until it runs
+  await page.getByRole("button", { name: /^Sing$/ }).waitFor({ timeout: 10000 }).catch(() => {});
+  const tuneSelect = page.getByRole("combobox", { name: "Tune" });
+  if ((await tuneSelect.inputValue()) === "live") errors.push("[live-video-edge] connecting MIDI auto-switched to Live");
+  if ((await page.getByRole("button", { name: /^Sing$/ }).count()) !== 1) errors.push("[live-video-edge] Sing button disappeared when MIDI connected");
+  await tuneSelect.selectOption("live");
+
+  const savedFile = () => page.getByRole("link", { name: /^Save$/ }).getAttribute("href", { timeout: 15000 }).catch(() => null);
+  const note = (on: boolean, m: number) =>
+    page.evaluate(([on, m]) => {
+      const t = (window as unknown as { __midiTest: { noteOn(m: number): void; noteOff(m: number): void } }).__midiTest;
+      if (on) t.noteOn(m as number);
+      else t.noteOff(m as number);
+    }, [on, m] as const);
+  const arm = async () => {
+    await page.getByRole("button", { name: /^Record video$/ }).click();
+    return page.getByRole("button", { name: /^Play a note…$/ }).waitFor({ timeout: 10000 }).then(() => true, () => false);
+  };
+  /** a take of one short note, still recording */
+  const takeOne = async () => {
+    await arm();
+    await note(true, 62);
+    await page.getByRole("button", { name: /^Stop$/ }).waitFor({ timeout: 5000 });
+    await page.waitForTimeout(400);
+    await note(false, 62);
+  };
+
+  // 1. Cancel while waiting; the keys stay where they were as the player reaches for them
+  const keysTop = () => page.locator(".keys").evaluate((e) => Math.round(e.getBoundingClientRect().top));
+  const before = await keysTop();
+  await page.getByRole("button", { name: /^Record video$/ }).click();
+  await page.getByRole("button", { name: /^Play a note…$/ }).waitFor({ timeout: 10000 });
+  if ((await keysTop()) !== before) errors.push(`[live-video-edge] the keys moved ${(await keysTop()) - before}px when Record video was pressed`);
+  await page.getByRole("button", { name: /^Cancel$/ }).click();
+  await page.getByRole("button", { name: /^Record video$/ }).waitFor({ timeout: 5000 });
+  await page.evaluate(() => ((window as unknown as { __texts: string[] }).__texts = []));
+  await page.waitForTimeout(350);
+  const afterCancelArm = await page.evaluate(() => {
+    const w = window as unknown as { __recorders: MediaRecorder[]; __texts: string[] };
+    return { recorders: w.__recorders.length, readouts: w.__texts.some((t) => /^RING O/.test(t)) };
+  });
+  if (afterCancelArm.recorders !== 0) errors.push(`[live-video-edge] cancelling while waiting left ${afterCancelArm.recorders} recorders`);
+  if (!afterCancelArm.readouts) errors.push("[live-video-edge] readouts did not return after cancelling while waiting");
+  if ((await page.getByRole("link", { name: /^Save$/ }).count()) !== 0) errors.push("[live-video-edge] Save appeared after cancelling while waiting");
+
+  // 2. Simultaneous chord starts one recorder, and Stop mid-take saves a clip
+  await page.getByRole("button", { name: /^Record video$/ }).click();
+  await page.getByRole("button", { name: /^Play a note…$/ }).waitFor({ timeout: 10000 });
+  await page.evaluate(() => {
+    const t = (window as unknown as { __midiTest: { noteOn(m: number, v?: number): void } }).__midiTest;
+    t.noteOn(60, 96);
+    t.noteOn(64, 96);
+  });
+  await page.getByRole("button", { name: /^Stop$/ }).waitFor({ timeout: 5000 });
+  await page.waitForTimeout(450);
+  const chordRecs = await page.evaluate(() => (window as unknown as { __recorders: MediaRecorder[] }).__recorders.length);
+  const sound = await page.evaluate(() => (window as unknown as { __recorders: MediaRecorder[] }).__recorders[0].stream.getAudioTracks().map((t) => t.readyState));
+  if (sound.join() !== "live") errors.push(`[live-video-edge] the clip's audio tracks: ${sound.join() || "none"}`);
+  if (chordRecs !== 1) errors.push(`[live-video-edge] chord started ${chordRecs} recorders (want 1)`);
+  // Stop mid-take while notes are still held
+  await page.getByRole("button", { name: /^Stop$/ }).click();
+  await page.evaluate(() => {
+    const t = (window as unknown as { __midiTest: { noteOff(m: number): void } }).__midiTest;
+    t.noteOff(60);
+    t.noteOff(64);
+  });
+  const chordSave = page.getByRole("link", { name: /^Save$/ });
+  const chordSaved = await chordSave.waitFor({ timeout: 15000 }).then(() => true, () => false);
+  if (!chordSaved) errors.push("[live-video-edge] stopping mid-take offered no clip");
+  else {
+    const [dl] = await Promise.all([page.waitForEvent("download"), chordSave.click()]);
+    const size = (await (await dl.createReadStream()).toArray()).reduce((n, b: Buffer) => n + b.length, 0);
+    logs.push(`[live-video-edge] chord + stop mid-take: ${size} bytes`);
+    if (size < 10000) errors.push(`[live-video-edge] mid-take clip nearly empty (${size} bytes)`);
+  }
+
+  // 3. Cancel while recording drops capture tracks, gives back the clip before it, restores readouts;
+  // and the keys stay put through a second take
+  const chordFile = await savedFile();
+  const withClip = await keysTop();
+  await page.getByRole("button", { name: /^Record video$/ }).click();
+  await page.getByRole("button", { name: /^Play a note…$/ }).waitFor({ timeout: 10000 });
+  if ((await keysTop()) !== withClip) errors.push(`[live-video-edge] the keys moved ${(await keysTop()) - withClip}px on a second take`);
+  if (await page.getByRole("link", { name: /^Save$/ }).count()) errors.push("[live-video-edge] the clip before could be saved as if it were this take's");
+  await page.evaluate(() => (window as unknown as { __midiTest: { noteOn(m: number, v?: number): void } }).__midiTest.noteOn(62, 96));
+  await page.getByRole("button", { name: /^Stop$/ }).waitFor({ timeout: 5000 });
+  if ((await keysTop()) !== withClip) errors.push("[live-video-edge] the keys moved as a second take began");
+  await page.waitForTimeout(300);
+  await page.evaluate(() => (window as unknown as { __midiTest: { noteOff(m: number): void } }).__midiTest.noteOff(62));
+  await page.getByRole("button", { name: /^Cancel$/ }).click();
+  await page.getByRole("button", { name: /^Record video$/ }).waitFor({ timeout: 5000 });
+  await page.evaluate(() => ((window as unknown as { __texts: string[] }).__texts = []));
+  await page.waitForTimeout(350);
+  const afterCancelRec = await page.evaluate(() => {
+    const w = window as unknown as { __recorders: MediaRecorder[]; __texts: string[] };
+    const tracks = w.__recorders[1]?.stream.getVideoTracks() ?? [];
+    return { live: tracks.filter((t) => t.readyState === "live").length, readouts: w.__texts.some((t) => /^RING O/.test(t)) };
+  });
+  if (afterCancelRec.live !== 0) errors.push(`[live-video-edge] ${afterCancelRec.live} live capture track(s) after Cancel`);
+  if (!afterCancelRec.readouts) errors.push("[live-video-edge] readouts did not return after Cancel while recording");
+  if (!chordFile || (await savedFile()) !== chordFile) errors.push("[live-video-edge] cancelling a take lost the clip before it");
+
+  // 4. A note played while it's getting ready, and held, sounds and is let go: the clip doesn't start on
+  // it, and "Play a note…" comes only once it's silent
+  const before4 = await page.evaluate(() => (window as unknown as { __recorders: MediaRecorder[] }).__recorders.length);
+  await page.evaluate(() => {
+    [...document.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Record video")!.click();
+    (window as unknown as { __midiTest: { noteOn(m: number, v?: number): void } }).__midiTest.noteOn(60, 96);
+  });
+  await page.getByRole("button", { name: /^Play a note…$/ }).waitFor({ timeout: 10000 }).catch(() => errors.push("[live-video-edge] never ready after a note held too early"));
+  const early = await page.evaluate(() => {
+    const w = window as unknown as { __recorders: MediaRecorder[]; __chimeraEngine: { level(): number } };
+    return { recorders: w.__recorders.length, rms: w.__chimeraEngine.level() };
+  });
+  if (early.recorders !== before4) errors.push("[live-video-edge] a note played while getting ready started the clip");
+  if (early.rms >= 0.003) errors.push(`[live-video-edge] asked for a note over one still sounding (rms ${early.rms})`);
+  await note(false, 60);
+
+  // and one that comes at any moment of it, the last included (the audio has run since the first take,
+  // so it is ready about 200 ms after the press)
+  await page.getByRole("button", { name: /^Cancel$/ }).click();
+  for (const ms of [60, 120, 160, 190, 220]) {
+    await page.evaluate((ms) => {
+      [...document.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Record video")!.click();
+      setTimeout(() => {
+        if ([...document.querySelectorAll("button")].some((b) => b.textContent?.trim() === "Starting…")) (window as unknown as { __midiTest: { noteOn(m: number): void } }).__midiTest.noteOn(60);
+      }, ms);
+    }, ms);
+    await page.getByRole("button", { name: /^Play a note…$/ }).waitFor({ timeout: 10000 });
+    await page.waitForTimeout(150);
+    const rms = await page.evaluate(() => (window as unknown as { __chimeraEngine: { level(): number } }).__chimeraEngine.level());
+    if (rms >= 0.003) errors.push(`[live-video-edge] a note ${ms} ms after the press still sounds at "Play a note…" (rms ${rms})`);
+    await note(false, 60);
+    await page.getByRole("button", { name: /^Cancel$/ }).click();
+  }
+  await arm();
+
+  // 5. A recorder that stops by itself says so under the button, and the next try clears it
+  await page.evaluate(() => (window as unknown as { __midiTest: { noteOn(m: number, v?: number): void } }).__midiTest.noteOn(64, 96));
+  await page.getByRole("button", { name: /^Stop$/ }).waitFor({ timeout: 5000 });
+  await page.waitForTimeout(300);
+  await page.evaluate(() => {
+    const w = window as unknown as { __recorders: MediaRecorder[]; __midiTest: { noteOff(m: number): void } };
+    w.__recorders.at(-1)!.stop();
+    w.__midiTest.noteOff(64);
+  });
+  const lost = page.getByText("The recording failed.");
+  if (!(await lost.waitFor({ timeout: 5000 }).then(() => true, () => false))) errors.push("[live-video-edge] a recorder that failed said nothing");
+  if ((await savedFile()) !== chordFile) errors.push("[live-video-edge] a failed take replaced the clip before it");
+  await page.getByRole("button", { name: /^Record video$/ }).click();
+  await page.getByRole("button", { name: /^Play a note…$/ }).waitFor({ timeout: 10000 });
+  if ((await lost.count()) !== 0) errors.push("[live-video-edge] the failure message stayed while recording again");
+  await page.getByRole("button", { name: /^Cancel$/ }).click();
+
+  // and one that stopped just before the player's Stop, its event still on the way
+  await takeOne();
+  await page.evaluate(() => {
+    const r = (window as unknown as { __recorders: MediaRecorder[] }).__recorders.at(-1)!;
+    const told = r.onstop!;
+    r.onstop = (e) => void setTimeout(() => told.call(r, e), 600);
+    r.stop();
+    [...document.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Stop")!.click();
+  });
+  if (!(await lost.waitFor({ timeout: 5000 }).then(() => true, () => false))) errors.push("[live-video-edge] Stop after the recorder had stopped by itself passed its clip off as whole");
+  if ((await savedFile()) !== chordFile) errors.push("[live-video-edge] a cut-off clip replaced the one before it");
+
+  // 6. A browser slow to hand the file over: Stop, pressed again and again with Space, loses nothing
+  await page.evaluate(() => ((window as unknown as { __slowStop: number }).__slowStop = 1200));
+  await takeOne();
+  const made = await page.evaluate(() => (window as unknown as { __recorders: MediaRecorder[] }).__recorders.length);
+  await page.evaluate(() => {
+    const stop = [...document.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Stop")!;
+    stop.click();
+    stop.click();
+    (document.activeElement as HTMLElement | null)?.blur();
+    document.body.dispatchEvent(new KeyboardEvent("keydown", { code: "Space", bubbles: true }));
+  });
+  if (!(await page.getByRole("button", { name: /^Finishing…$/ }).waitFor({ timeout: 1000 }).then(() => true, () => false))) errors.push("[live-video-edge] nothing says the clip is being finished");
+  const slowFile = await savedFile();
+  if (!slowFile || slowFile === chordFile) errors.push("[live-video-edge] a second press while the clip was being finished lost it");
+  if ((await page.evaluate(() => (window as unknown as { __recorders: MediaRecorder[] }).__recorders.length)) !== made) errors.push("[live-video-edge] a second press of Stop began another clip");
+  // and on another tab meanwhile
+  await takeOne();
+  await page.getByRole("button", { name: /^Stop$/ }).click();
+  await page.getByRole("radio", { name: "Speak" }).click();
+  await page.waitForTimeout(1600);
+  await page.getByRole("radio", { name: "Sing" }).click();
+  const awayFile = await savedFile();
+  if (!awayFile || awayFile === slowFile) errors.push("[live-video-edge] leaving Sing while the clip was being finished lost it");
+  await page.evaluate(() => ((window as unknown as { __slowStop: number }).__slowStop = 0));
+
+  // 7. Another language, or other words, mid-take: the player's take goes on
+  await takeOne();
+  await page.getByRole("button", { name: "Turkish" }).click();
+  await page.waitForTimeout(200);
+  await page.getByRole("button", { name: /^Stop$/ }).click({ timeout: 3000 }).catch(() => errors.push("[live-video-edge] choosing a language ended the take"));
+  await page.waitForFunction((old) => { const a = document.querySelector<HTMLAnchorElement>("a.chip"); return a && a.href !== old; }, awayFile, { timeout: 15000 }).catch(() => errors.push("[live-video-edge] no clip after choosing a language mid-take"));
+  const langFile = await savedFile();
+
+  // 8. The audio held by the system (a phone call) is resumed by the press; if it can't be, that's said
+  // and no silent clip is made
+  await page.evaluate(() => (window as unknown as { __chimeraEngine: { ctx: AudioContext } }).__chimeraEngine.ctx.suspend());
+  if (!(await arm())) errors.push("[live-video-edge] Record video didn't resume audio the system had held");
+  if (!(await page.evaluate(() => (window as unknown as { __chimeraEngine: { running: boolean } }).__chimeraEngine.running))) errors.push("[live-video-edge] asked for a note with the audio held: a clip without sound");
+  await page.getByRole("button", { name: /^Cancel$/ }).click();
+  await page.evaluate(async () => {
+    const { ctx } = (window as unknown as { __chimeraEngine: { ctx: AudioContext } }).__chimeraEngine;
+    await ctx.suspend();
+    ctx.resume = () => new Promise(() => {});
+  });
+  await page.getByRole("button", { name: /^Record video$/ }).click();
+  if (!(await lost.waitFor({ timeout: 15000 }).then(() => true, () => false))) errors.push("[live-video-edge] audio that wouldn't resume said nothing");
+  await page.evaluate(() => {
+    const { ctx } = (window as unknown as { __chimeraEngine: { ctx: AudioContext } }).__chimeraEngine;
+    delete (ctx as Partial<AudioContext>).resume;
+    return ctx.resume();
+  });
+
+  // held in the middle of a note, the level stays where it was: that isn't a sound to wait for
+  await note(true, 60);
+  await page.waitForTimeout(400);
+  await page.evaluate(async () => {
+    const { ctx } = (window as unknown as { __chimeraEngine: { ctx: AudioContext } }).__chimeraEngine;
+    await ctx.suspend();
+    ctx.resume = () => new Promise(() => {});
+  });
+  await note(false, 60);
+  await page.getByRole("button", { name: /^Record video$/ }).click();
+  await page.waitForTimeout(100);
+  if (!(await lost.waitFor({ timeout: 4000 }).then(() => true, () => false))) errors.push("[live-video-edge] audio held mid-note: still waiting after 4 s");
+  const resume = () =>
+    page.evaluate(() => {
+      const { ctx } = (window as unknown as { __chimeraEngine: { ctx: AudioContext } }).__chimeraEngine;
+      delete (ctx as Partial<AudioContext>).resume;
+      return ctx.resume();
+    });
+  await resume();
+
+  // held during a take: it ends there, keeps what has sound, and says so; one with next to none is lost
+  await arm();
+  await note(true, 62);
+  await page.waitForTimeout(1600);
+  await page.evaluate(() => (window as unknown as { __chimeraEngine: { ctx: AudioContext } }).__chimeraEngine.ctx.suspend());
+  if (!(await page.getByText("The sound was interrupted, so the video ends there.").waitFor({ timeout: 5000 }).then(() => true, () => false))) errors.push("[live-video-edge] a take cut off by the system said nothing");
+  const cutFile = await savedFile();
+  if (!cutFile || cutFile === langFile) errors.push("[live-video-edge] a take cut off by the system wasn't kept");
+  else {
+    const s = await page.evaluate(async (u) => (await new OfflineAudioContext(1, 1, 48000).decodeAudioData(await (await fetch(u)).arrayBuffer())).duration, cutFile).catch(() => 0);
+    logs.push(`[live-video-edge] a take cut off after 1.6 s: ${s.toFixed(2)} s of sound`);
+    if (s < 1) errors.push(`[live-video-edge] the clip cut off after 1.6 s has ${s} s of sound`);
+  }
+  await note(false, 62);
+  await resume();
+  await arm();
+  await note(true, 62);
+  await page.evaluate(() => (window as unknown as { __chimeraEngine: { ctx: AudioContext } }).__chimeraEngine.ctx.suspend());
+  if (!(await lost.waitFor({ timeout: 5000 }).then(() => true, () => false))) errors.push("[live-video-edge] a take cut off at once said nothing");
+  if ((await savedFile()) !== cutFile) errors.push("[live-video-edge] a take with no sound replaced the one before it");
+  await note(false, 62);
+  await resume();
+  // the player's Stop can come before the browser says the audio went
+  await arm();
+  await note(true, 62);
+  await page.waitForTimeout(250);
+  // (news of the audio that finds it running, such as its coming back, ends nothing)
+  await page.evaluate(() => (window as unknown as { __chimeraEngine: { ctx: AudioContext } }).__chimeraEngine.ctx.dispatchEvent(new Event("statechange")));
+  await page.waitForTimeout(100);
+  if (!(await page.getByRole("button", { name: /^Stop$/ }).count())) errors.push("[live-video-edge] audio news while it runs ended the take");
+  await page.evaluate(async () => {
+    await (window as unknown as { __chimeraEngine: { ctx: AudioContext } }).__chimeraEngine.ctx.suspend();
+    [...document.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Stop")?.click();
+  });
+  if (!(await lost.waitFor({ timeout: 5000 }).then(() => true, () => false))) errors.push("[live-video-edge] Stop on a take already cut off said nothing");
+  if ((await savedFile()) !== cutFile) errors.push("[live-video-edge] Stop on a take already cut off replaced the one before it");
+  await note(false, 62);
+  await resume();
+  // and it can go while Live is getting ready, a note sounding
+  await page.getByRole("button", { name: /^Record video$/ }).click();
+  await page.waitForTimeout(40);
+  await note(true, 62);
+  await page.waitForTimeout(60);
+  await page.evaluate(() => (window as unknown as { __chimeraEngine: { ctx: AudioContext } }).__chimeraEngine.ctx.suspend());
+  if (!(await lost.waitFor({ timeout: 2500 }).then(() => true, () => false))) errors.push("[live-video-edge] audio taken while getting ready: still waiting after 2.5 s");
+  await note(false, 62);
+  await resume();
+
+  // the clip doesn't open on the syllable sung before it, still flying off
+  await page.locator(".lyrics textarea").fill("apple banana");
+  await note(true, 62);
+  await page.waitForTimeout(300);
+  await page.getByRole("button", { name: /^Record video$/ }).click();
+  await page.getByRole("button", { name: /^Play a note…$/ }).waitFor({ timeout: 10000 });
+  const drawn = await page.evaluate(async () => {
+    const w = window as unknown as { __opening: string[]; __midiTest: { noteOn(m: number): void } };
+    w.__opening = [];
+    const fill = CanvasRenderingContext2D.prototype.fillText;
+    CanvasRenderingContext2D.prototype.fillText = function (this: CanvasRenderingContext2D, t: string, ...a: [number, number]) {
+      if (this.canvas.closest(".screen.left")) w.__opening.push(t);
+      return fill.call(this, t, ...a);
+    };
+    (document.querySelectorAll(".lyrics .syl")[2] as HTMLElement).click();
+    w.__midiTest.noteOn(64);
+    await new Promise((r) => setTimeout(r, 150));
+    CanvasRenderingContext2D.prototype.fillText = fill;
+    return [...new Set(w.__opening)];
+  });
+  logs.push(`[live-video-edge] words over the face as a take opens: ${drawn.join(" ")}`);
+  if (!drawn.length || drawn.some((t) => /^A/.test(t))) errors.push(`[live-video-edge] the face as a take opens says ${JSON.stringify(drawn)}`);
+  await note(false, 64);
+  await note(false, 62);
+  await page.getByRole("button", { name: /^Cancel$/ }).click();
+
+  // 9. The audio rebuilt for a slow device: a take ends with what it has
+  await arm();
+  await note(true, 62);
+  await page.waitForTimeout(1300);
+  await note(false, 62);
+  await page.evaluate(() => (window as unknown as { __chimeraEngine: { rebuildLighter(): Promise<void> } }).__chimeraEngine.rebuildLighter());
+  await page.waitForFunction((old) => { const a = document.querySelector<HTMLAnchorElement>("a.chip"); return a && a.href !== old; }, cutFile, { timeout: 15000 }).catch(() => errors.push("[live-video-edge] a take was lost when the audio was rebuilt"));
+  // and a tune cut short by it says so
+  await tuneSelect.selectOption("joyful");
+  await page.getByRole("button", { name: /^Record video$/ }).click();
+  await page.getByRole("button", { name: /^Cancel$/ }).waitFor({ timeout: 10000 });
+  await page.evaluate(() => (window as unknown as { __chimeraEngine: { rebuildLighter(): Promise<void> } }).__chimeraEngine.rebuildLighter());
+  if (!(await lost.waitFor({ timeout: 5000 }).then(() => true, () => false))) errors.push("[live-video-edge] a tune's clip was lost to a rebuild without a word");
+  if (await page.getByRole("button", { name: /^Stop$/ }).count()) errors.push("[live-video-edge] the button says Stop for a song the rebuild has ended");
+  // while it's still getting ready too
+  await page.getByRole("button", { name: /^Record video$/ }).click();
+  await page.evaluate(() => (window as unknown as { __chimeraEngine: { rebuildLighter(): Promise<void> } }).__chimeraEngine.rebuildLighter());
+  await page.waitForTimeout(1500);
+  if (!(await lost.count()) && !(await page.getByRole("button", { name: /^Cancel$/ }).count())) errors.push("[live-video-edge] a tune about to be recorded was dropped by a rebuild without a word");
+  if (await page.getByRole("button", { name: /^Cancel$/ }).count()) await page.getByRole("button", { name: /^Cancel$/ }).click();
+  await tuneSelect.selectOption("live");
+  if (await lost.count()) errors.push("[live-video-edge] the failure message stayed after choosing another tune");
+
+  // a tune stopped while its words' dictionary is still downloading: the bar comes back at once
+  await page.route(/\.(gz|bin|txt|json)(\?|$)/, async (route) => {
+    await new Promise((r) => setTimeout(r, 6000));
+    await route.continue().catch(() => {});
+  });
+  await tuneSelect.selectOption({ label: "送别" });
+  await page.getByRole("button", { name: /^Record video$/ }).click();
+  await page.waitForTimeout(700);
+  const waiting = await page.getByRole("button", { name: /^Stop$/ }).count();
+  await page.getByRole("button", { name: "Finnish" }).click();
+  await page.waitForTimeout(300);
+  logs.push(`[live-video-edge] a slow dictionary: waiting ${waiting}`);
+  if (!waiting) errors.push("[live-video-edge] the slow dictionary case didn't wait for one");
+  if (!(await page.getByRole("button", { name: /^Sing$/ }).count())) errors.push("[live-video-edge] the button still says Stop for a tune cancelled while its dictionary loads");
+  await page.unroute(/\.(gz|bin|txt|json)(\?|$)/);
+  await tuneSelect.selectOption("live");
+
+  // 10. Another tab mid-take: the capture ends, and the take is there on the way back
+  const beforeLeaving = await savedFile();
+  await takeOne();
+  await page.getByRole("radio", { name: "Speak" }).click();
+  await page.waitForTimeout(300);
+  const left = await page.evaluate(() => (window as unknown as { __recorders: MediaRecorder[] }).__recorders.at(-1)!.stream.getVideoTracks().filter((t) => t.readyState === "live").length);
+  if (left) errors.push(`[live-video-edge] ${left} capture track(s) still running on another tab`);
+
+  // 11. Own words, then a song with its own, then Live: the next visit opens on the player's words and a
+  // tune that sings them
+  await page.getByRole("radio", { name: "Sing" }).click();
+  if ((await savedFile()) === beforeLeaving) errors.push("[live-video-edge] leaving Sing mid-take lost the take");
+  await tuneSelect.selectOption("joyful");
+  await page.locator(".lyrics textarea").fill("words of mine");
+  await tuneSelect.selectOption({ label: "Daisy Bell" });
+  await page.reload({ waitUntil: "networkidle" });
+  await tuneSelect.selectOption("live");
+  await page.reload({ waitUntil: "networkidle" });
+  const again = { words: await page.locator(".lyrics textarea").inputValue(), tune: await tuneSelect.inputValue() };
+  if (again.words !== "words of mine" || again.tune !== "joyful") errors.push(`[live-video-edge] reopened on ${JSON.stringify(again)}`);
+  logs.push("[live-video-edge] ran to its end");
   await page.close();
 }
 

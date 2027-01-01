@@ -3,6 +3,7 @@
  * the lips as it sounds. When the next one starts, it shrinks, dims and flies up and away, so a
  * fast scat run leaves a short trail instead of a pile-up.
  */
+import { recording } from "../song/record.ts";
 import { hfont, label, LABEL_MIN, labelWidth, seg } from "./render/vector.ts";
 import type { OverlayFn } from "./components/AnatomyView.tsx";
 import type { FaceView } from "./render/anatomy.ts";
@@ -51,6 +52,11 @@ export function mouthWords(
   let clock = 0;
   return (ctx, r, m, f, a, { w, h, dt }) => {
     clock += dt;
+    // a clip is about to start: it mustn't open on the last words flying off
+    if (recording.armed) {
+      trail.length = 0;
+      return;
+    }
     advanceTrail(t, now(), clock);
     if (!trail.length) return;
     const lips = r.handles(m, f, a).find((h) => h.id === "lips");

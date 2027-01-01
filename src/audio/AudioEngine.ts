@@ -30,8 +30,8 @@ const AVERAGE_S = 2;
 /** a reading counts as no more than this: a stall (a hidden tab, a laptop asleep, a busy moment)
  * mustn't alone make a fast device look slow, so it takes ~1 s of overload at least to fall back */
 const MOST = 1.5;
-/** how long a start or rebuild waits for the context to run */
-const RESUME_WAIT_MS = 3000;
+/** how long a start, a rebuild or a recording waits for the context to run */
+export const RESUME_WAIT_MS = 3000;
 /** the first moments' load is the wasm compiling, not the device's speed */
 const WARM_UP_MS = 2000;
 
@@ -361,16 +361,18 @@ export class AudioEngine {
   /**
    * Resolves once the output has stayed below `floor` for `hold` s, or after `max` s: a clip
    * mustn't open on the tail of what was sounding (a stopped song keeps ringing for a moment).
+   * Whether it got quiet.
    */
-  async quiet(floor = 0.003, hold = 0.15, max = 2): Promise<void> {
+  async quiet(floor = 0.003, hold = 0.15, max = 2): Promise<boolean> {
     const t0 = performance.now();
     let since = t0;
     while (performance.now() - t0 < max * 1000) {
       const t = performance.now();
       if (this.level() >= floor) since = t;
-      else if (t - since >= hold * 1000) return;
+      else if (t - since >= hold * 1000) return true;
       await new Promise((r) => setTimeout(r, 20));
     }
+    return false;
   }
 
   onReady(l: () => void): () => void {
