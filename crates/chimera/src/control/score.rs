@@ -34,14 +34,17 @@ pub enum SourceKey {
     Aspiration,
     /// 0..1 inward bias of the side walls at the throat–mouth junction
     Fauces,
+    /// 0..1 pressed phonation on top of the performer's tension: a shorter open phase and a sharper
+    /// closure (Korean's tense consonants)
+    Press,
 }
 
-pub const N_SOURCE: usize = 9;
+pub const N_SOURCE: usize = 10;
 
 impl SourceKey {
     const ALL: [Self; N_SOURCE] = [
         Self::Abduction, Self::Closure, Self::Breath, Self::F0, Self::Vibrato, Self::Contact, Self::Creak, Self::Aspiration,
-        Self::Fauces,
+        Self::Fauces, Self::Press,
     ];
 }
 
@@ -55,7 +58,7 @@ pub enum ControlKey {
     Source(SourceKey),
 }
 
-pub const SOURCE_NAMES: [&str; N_SOURCE] = ["abduction", "closure", "breath", "f0", "vibrato", "contact", "creak", "aspiration", "fauces"];
+pub const SOURCE_NAMES: [&str; N_SOURCE] = ["abduction", "closure", "breath", "f0", "vibrato", "contact", "creak", "aspiration", "fauces", "press"];
 
 impl ControlKey {
     pub const ABDUCTION: ControlKey = ControlKey::Source(SourceKey::Abduction);
@@ -68,6 +71,7 @@ impl ControlKey {
     pub const CREAK: ControlKey = ControlKey::Source(SourceKey::Creak);
     pub const ASPIRATION: ControlKey = ControlKey::Source(SourceKey::Aspiration);
     pub const FAUCES: ControlKey = ControlKey::Source(SourceKey::Fauces);
+    pub const PRESS: ControlKey = ControlKey::Source(SourceKey::Press);
 
     #[inline]
     pub fn index(self) -> usize {

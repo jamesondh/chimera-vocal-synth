@@ -87,10 +87,10 @@ describe("wasm engine", () => {
       expect(`${s.name}: ${diff} samples differ`).toBe(`${s.name}: 0 samples differ`);
     }
   }, 120000);
-  test("gesture records are 304 bytes", () => {
-    expect(GESTURE_RECORD).toBe(304);
-    expect(CONTROL_KEYS.length).toBe(26);
-    expect(LAYOUT_VERSION).toBe(3);
+  test("gesture records are 312 bytes", () => {
+    expect(GESTURE_RECORD).toBe(312);
+    expect(CONTROL_KEYS.length).toBe(27);
+    expect(LAYOUT_VERSION).toBe(4);
     // the engine that reads them agrees, and initChimera's check refuses one that doesn't: a
     // module exporting only the two answers of the old layout (v1, 272-byte records)
     const x = instance() as unknown as Record<string, () => number>;
@@ -103,15 +103,16 @@ describe("wasm engine", () => {
     const stale = new WebAssembly.Instance(new WebAssembly.Module(old), {}).exports;
     expect(() => checkLayout(stale)).toThrow(/v1, 272 bytes/);
     const bytes = new ArrayBuffer(GESTURE_RECORD * 2);
-    const g = { t0: 0.1, t1: 1.1, rampIn: 0.05, rampOut: 0.03, strength: 1, targets: { contact: 0.875, creak: 0.375, aspiration: 0.625, fauces: 0.75 }, label: "ɫ" };
+    const g = { t0: 0.1, t1: 1.1, rampIn: 0.05, rampOut: 0.03, strength: 1, targets: { contact: 0.875, creak: 0.375, aspiration: 0.625, fauces: 0.75, press: 0.5 }, label: "ɫ" };
     expect(writeGestures(bytes, 0, [g, g], 2)).toBe(2);
     const dv = new DataView(bytes, GESTURE_RECORD);
     expect(dv.getFloat64(240, true)).toBe(0.875);
     expect(dv.getFloat64(248, true)).toBe(0.375);
     expect(dv.getFloat64(256, true)).toBe(0.625);
     expect(dv.getFloat64(264, true)).toBe(0.75);
-    expect(dv.getUint8(272)).toBe(2);
-    expect(new TextDecoder().decode(new Uint8Array(bytes, GESTURE_RECORD + 273, 2))).toBe("ɫ");
+    expect(dv.getFloat64(272, true)).toBe(0.5);
+    expect(dv.getUint8(280)).toBe(2);
+    expect(new TextDecoder().decode(new Uint8Array(bytes, GESTURE_RECORD + 281, 2))).toBe("ɫ");
   });
 
   // #100: the worklet's path for a long beat (writeSteps → engine_set_beat) played only the first

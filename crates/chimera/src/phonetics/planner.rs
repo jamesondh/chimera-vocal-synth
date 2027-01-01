@@ -339,6 +339,7 @@ pub struct TimedSegment<'a> {
     pub nasalized: Option<bool>,
     pub palatalized: Option<bool>,
     pub breathy: Option<bool>,
+    pub tense: Option<bool>,
     pub lateral_release: bool,
     pub glide: Option<f64>,
     /// a lexical pitch contour on a vowel: see `Segment::pitch`
@@ -369,6 +370,7 @@ struct Seg<'a> {
     nasalized: Option<bool>,
     palatalized: Option<bool>,
     breathy: Option<bool>,
+    tense: Option<bool>,
     lateral_release: bool,
     /// a glide off the vowel before it, reached over this long (s): see `Segment::glide`
     glide: Option<f64>,
@@ -376,6 +378,21 @@ struct Seg<'a> {
     word_end: bool,
 }
 
+/// Tense ("fortis") phonation, Korean's ㄲ ㄸ ㅃ ㅉ ㅆ: the larynx raised this much above the vowel's
+/// (cm), the epilarynx narrowed (0..1; it begins to narrow at 0.45) and the folds pressed, from the
+/// consonant's start until this long after the voice is back (s). The folds close at the release
+/// over this ramp (s), not 20-30 ms. The raised, constricted larynx and abrupt voice onset of tense
+/// stops: Kagaya (1974), Kim (1965), Cho, Jun & Ladefoged (2002).
+const TENSE_LARYNX: f64 = 0.35;
+const TENSE_EPILARYNX: f64 = 0.6;
+const TENSE_INTO_VOWEL: f64 = 0.06;
+const TENSE_RAMP_OUT: f64 = 0.01;
+/// The press and the larynx let go over this long (s).
+const TENSE_LET_GO: f64 = 0.05;
+/// A breath longer than a fricative's own (Korean's lax ㅅ) takes at most this share of its vowel,
+/// past the vowel's first 80 ms (s): on a fast note it took all of it, and 사싸 lost its first vowel.
+const BREATH_SHARE: f64 = 0.25;
+const BREATH_SPARES: f64 = 0.08;
 /// glottal abduction of breathy voice: /ɦ/'s, a gap the folds still vibrate across
 const BREATHY_ABDUCTION: f64 = 0.1;
 /// how long past its release a breathy-voiced stop's folds stay apart (s), at most to the end of
@@ -493,6 +510,7 @@ pub(super) fn plan_utterance_indexed(
             nasalized: s.nasalized,
             palatalized: s.palatalized,
             breathy: s.breathy,
+            tense: s.tense,
             lateral_release: s.lateral_release,
             glide: s.glide,
             pitch: s.pitch.as_deref(),
@@ -536,10 +554,10 @@ fn append_timed<'a>(
             };
             for (i, p) in parts.iter().enumerate() {
                 let dur = base * shares.get(i).copied().unwrap_or(1.0);
-                segs.push(Seg { ipa: p, dur, stress: s.stress, f0: s.f0, def: None, vowel: None, glide_from: i > 0, aspirated: None, vot: None, short_ramp: None, nasalized: s.nasalized, palatalized: None, breathy: s.breathy, lateral_release: false, glide: None, pitch: s.pitch, word_end: s.word_end && i + 1 == parts.len() });
+                segs.push(Seg { ipa: p, dur, stress: s.stress, f0: s.f0, def: None, vowel: None, glide_from: i > 0, aspirated: None, vot: None, short_ramp: None, nasalized: s.nasalized, palatalized: None, breathy: s.breathy, tense: None, lateral_release: false, glide: None, pitch: s.pitch, word_end: s.word_end && i + 1 == parts.len() });
             }
         } else {
-            segs.push(Seg { ipa: s.ipa, dur: s.dur, stress: s.stress, f0: s.f0, def: None, vowel: None, glide_from: false, aspirated: s.aspirated, vot: s.vot, short_ramp: s.short_ramp, nasalized: s.nasalized, palatalized: s.palatalized, breathy: s.breathy, lateral_release: s.lateral_release, glide: s.glide, pitch: s.pitch, word_end: s.word_end });
+            segs.push(Seg { ipa: s.ipa, dur: s.dur, stress: s.stress, f0: s.f0, def: None, vowel: None, glide_from: false, aspirated: s.aspirated, vot: s.vot, short_ramp: s.short_ramp, nasalized: s.nasalized, palatalized: s.palatalized, breathy: s.breathy, tense: s.tense, lateral_release: s.lateral_release, glide: s.glide, pitch: s.pitch, word_end: s.word_end });
         }
     }
     for s in segs.iter_mut() {
@@ -685,7 +703,18 @@ fn append_timed<'a>(
         }
         // phonation
         let k2 = 1.0; // abduction is body-scaled in the voice
+        let tense = s.tense == Some(true) && def.voicing == Voicing::Voiceless && matches!(def.manner, Manner::Stop | Manner::Affricate | Manner::Fricative);
         let mut voiced_again = t1; // when the folds are back, after an aspirated release
+        // the end of the vowel this consonant begins, past a glide (뼈) and with all of a diphthong; if no
+        // vowel follows, of the glides or whatever comes next
+        let glides = segs[i + 1..].iter().take_while(|n| n.def.as_ref().is_some_and(|d| d.manner == Manner::Approximant)).count();
+        let mut last = i + 1 + glides;
+        if segs.get(last).is_some_and(|n| n.vowel.is_some()) {
+            last += segs[last + 1..].iter().take_while(|n| n.glide_from).count();
+        } else if glides > 0 {
+            last -= 1;
+        }
+        let sung_to = times.get(last).map_or(f64::MAX, |n| n.t1);
         if def.glottal == Some(Glottal::Open) {
             // the folds close 10 ms before the span's end: with the lungs' port fixed, /h/ is 4-5 dB louder and MFA
             // reads it about that much longer than the speakers' (hill-climb log, experiment 32)
@@ -695,7 +724,7 @@ fn append_timed<'a>(
         } else if def.glottal == Some(Glottal::Stop) {
             gestures.push(Gesture::new(t0, t1, 0.012, 0.015, 8.0, one(ControlKey::CLOSURE, 1.0)).label("ʔ"));
         } else if def.voicing == Voicing::Voiceless {
-            if def.manner == Manner::Affricate && s.aspirated.is_none() && s.vot.is_none() {
+            if def.manner == Manner::Affricate && s.aspirated.is_none() && s.vot.is_none() && !tense {
                 // apart from the closure on, and together again as the frication ends: in an
                 // affricate the frication is the voice onset time, with no [h] after it, and the
                 // vowel keeps its planned length. A front end that sets `aspirated` or `vot`
@@ -706,7 +735,7 @@ fn append_timed<'a>(
             } else if def.manner == Manner::Stop || def.manner == Manner::Affricate {
                 // as the front end or speech planner says; the remaining default is aspiration
                 // before a vowel except after /s/
-                let aspirated = s.aspirated.unwrap_or_else(|| next_vowel && !prev_seg.is_some_and(|p| p.ipa == "s"));
+                let aspirated = !tense && s.aspirated.unwrap_or_else(|| next_vowel && !prev_seg.is_some_and(|p| p.ipa == "s"));
                 // the folds stay apart past the release by 40% of the default 50 ms (the ramps
                 // make up the rest of the aspiration); a front end's longer or shorter `vot` moves
                 // that by the whole difference, so the voice onset time it asks for is what it gets
@@ -724,7 +753,8 @@ fn append_timed<'a>(
                 let (open_frac, ramp_out) = match (aspirated, s.short_ramp == Some(true), s.vot) {
                     (true, true, Some(v)) if v < ramp_vot => (0.10, js_max(0.010, 0.045 * (v / ramp_vot))),
                     (true, _, _) => (0.25, 0.045),
-                    (false, _, _) => (0.25, 0.02),
+                    // tense: the stiff folds snap shut
+                    (false, _, _) => (0.25, if tense { TENSE_RAMP_OUT } else { 0.02 }),
                 };
                 let g = Gesture::new(t0 + open_frac * dur, t1 + past, 0.035, ramp_out, 6.0, one(ControlKey::ABDUCTION, if aspirated { 0.36 } else { 0.22 })).label("aspiration");
                 voiced_again = g.end();
@@ -732,17 +762,19 @@ fn append_timed<'a>(
             } else {
                 // the folds close 5 ms after the constriction opens, on a 30 ms ramp: the voice
                 // comes back FRICATIVE_VOICE_LAG after it, an [h] in between. A front end's `vot`
-                // moves that by the difference
-                let end = t1 + 0.005 + s.vot.map_or(0.0, |v| v - FRICATIVE_VOICE_LAG);
-                // They open 15 ms before the constriction's span, which a front end that sets `vot` moves
-                // later by FRICATIVE_OPEN_DELAY: the voice then stops as the constriction forms, not
+                // moves that by the difference, a longer one only as far as the vowel has room
+                let longer = s.vot.map_or(0.0, |v| js_min(v - FRICATIVE_VOICE_LAG, js_max(0.0, BREATH_SHARE * (sung_to - t1 - BREATH_SPARES))));
+                let (end, ramp_out) = if tense { (t1, TENSE_RAMP_OUT) } else { (t1 + 0.005 + longer, 0.03) };
+                // They open 15 ms before the constriction's span, which an f with a `vot` moves
+                // later by FRICATIVE_OPEN_DELAY (a sibilant is louder than the [h], and after a rest
+                // the delay let the voice sound before it): the voice then stops as the constriction forms, not
                 // while the tract is still open behind it (another [h]). A gesture is at full
                 // strength at its t0 and ramps in before it, so with the delay they are fully open by
                 // the consonant's end at the latest: a short one (a fast sung note) takes less of the
                 // delay, its folds opening over its last `ramp`, not peaking before it starts
                 let (ramp, early) = (0.03, t0 - 0.015);
-                let on = if s.vot.is_some() { js_min(early + FRICATIVE_OPEN_DELAY, t1) } else { early };
-                gestures.push(Gesture::new(on, js_max(js_max(t0 + 0.01, on + 0.01), end), ramp, 0.03, 6.0, one(ControlKey::ABDUCTION, 0.3)).label("voiceless"));
+                let on = if s.vot.is_some() && def.ipa == "f" { js_min(early + FRICATIVE_OPEN_DELAY, t1) } else { early };
+                gestures.push(Gesture::new(on, js_max(js_max(t0 + 0.01, on + 0.01), end), ramp, ramp_out, 6.0, one(ControlKey::ABDUCTION, 0.3)).label("voiceless"));
             }
         } else if def.ipa == "ð" && def.manner == Manner::Stop {
             // apart behind the closure, so it is silent and the voice follows the release by 15-20 ms
@@ -759,6 +791,18 @@ fn append_timed<'a>(
             // the closure and fades there, and the frication is as loud and as voiceless as /tʃ/'s
             // (hill-climb log, experiment 29). So the same folds, parted only for the release.
             gestures.push(affricate_folds(t0 + dur * AFFRICATE_CLOSURE, t1).label("voiced affricate"));
+        }
+        // tense phonation, from the closure into the start of the vowel, so the voice comes back
+        // stiff and pressed
+        if tense {
+            let vowel = segs[i..].iter().chain(segs[..i].iter().rev()).find_map(|s| s.vowel.as_ref());
+            // let go by the vowel's end where there's room, so a fast note's press stays out of the next
+            let until = js_min(voiced_again + TENSE_INTO_VOWEL, js_max(js_min(voiced_again, sung_to), sung_to - TENSE_LET_GO));
+            let tg = Targets::default()
+                .with(ArticKey::Larynx, vowel.and_then(|v| v.get(ArticKey::Larynx)).unwrap_or(0.0) + TENSE_LARYNX)
+                .with(ArticKey::Epilarynx, TENSE_EPILARYNX)
+                .with(ControlKey::PRESS, 1.0);
+            gestures.push(Gesture::new(t0, until, 0.04, TENSE_LET_GO, 4.0, tg).label("tense"));
         }
         // a breathy-voiced release (Hindi bʱ): the folds part as the closure lets go and stay
         // apart into the start of the vowel

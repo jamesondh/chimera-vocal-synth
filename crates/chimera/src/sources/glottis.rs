@@ -32,6 +32,8 @@ pub struct GlottisParams {
     pub contact: f64,
     /// Creak gesture depth (0..1), mapped to pulse parameters by the voice.
     pub creak: f64,
+    /// Pressed phonation (0..1) on top of the performer's tension, mapped to pulse parameters by the voice.
+    pub press: f64,
     /// vocal effort 0..1 (scales amplitude; pressed voice lowers OQ)
     pub effort: f64,
     /// cycle-to-cycle period perturbation (fraction, e.g. 0.006)
@@ -65,6 +67,7 @@ pub const DEFAULT_GLOTTIS: GlottisParams = GlottisParams {
     closure_sharpness: 0.6,
     contact: 0.0,
     creak: 0.0,
+    press: 0.0,
     effort: 0.7,
     jitter: 0.004,
     shimmer: 0.03,

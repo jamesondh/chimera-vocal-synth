@@ -7,7 +7,7 @@
 //! object's lifetime; JavaScript must still re-create its typed-array views whenever
 //! `memory.buffer` changes (memory growth detaches them), and copy telemetry before the next call.
 //!
-//! # Gesture records (layout version 3, [`GESTURE_RECORD`] = 304 bytes, little-endian)
+//! # Gesture records (layout version 4, [`GESTURE_RECORD`] = 312 bytes, little-endian)
 //! | offset | type        | field |
 //! |-------:|-------------|-------|
 //! | 0      | f64         | t0 |
@@ -18,10 +18,10 @@
 //! | 40     | f64         | speed (NaN: absent) |
 //! | 48     | f64         | releaseHold (NaN: absent) |
 //! | 56     | f64         | tag (NaN: absent) |
-//! | 64     | 26 × f64    | targets in ControlKey order: the 17 articulators (ArticKey order), then abduction, closure, breath, f0, vibrato, contact, creak, aspiration, fauces (NaN: absent) |
-//! | 272    | u8          | label length in bytes (255: no label) |
-//! | 273    | 24 × u8     | label, UTF-8, cut at a character boundary |
-//! | 297    | 7 × u8      | padding |
+//! | 64     | 27 × f64    | targets in ControlKey order: the 17 articulators (ArticKey order), then abduction, closure, breath, f0, vibrato, contact, creak, aspiration, fauces, press (NaN: absent) |
+//! | 280    | u8          | label length in bytes (255: no label) |
+//! | 281    | 24 × u8     | label, UTF-8, cut at a character boundary |
+//! | 305    | 7 × u8      | padding |
 //!
 //! # Beat-step records ([`STEP_RECORD`] = 48 bytes, in the same record area)
 //! | offset | type     | field |
@@ -43,7 +43,7 @@ use chimera::voice::human_voice::{SourcePatch, TELE_LABELS, VoiceTelemetry};
 const LABEL_OFFSET: usize = 64 + 8 * N_CONTROL;
 pub const GESTURE_RECORD: usize = (LABEL_OFFSET + 1 + Label::CAP).next_multiple_of(8);
 pub const STEP_RECORD: usize = 48;
-pub const LAYOUT_VERSION: u32 = 3;
+pub const LAYOUT_VERSION: u32 = 4;
 /// Largest `engine_render` request (frames).
 pub const MAX_RENDER: usize = 4096;
 

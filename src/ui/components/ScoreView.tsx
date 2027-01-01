@@ -12,7 +12,7 @@ const ROWS: { name: string; keys: string[]; color: string }[] = [
   { name: "Tongue tip", keys: ["ttX", "ttY", "ttCurl", "lateral"], color: V.green },
   { name: "Tongue body", keys: ["tbX", "tbY", "root"], color: V.green },
   { name: "Soft palate", keys: ["velum"], color: V.white },
-  { name: "Glottis", keys: ["abduction", "closure", "contact", "creak", "aspiration"], color: V.amber },
+  { name: "Glottis", keys: ["abduction", "closure", "contact", "creak", "aspiration", "press"], color: V.amber },
 ];
 
 /**

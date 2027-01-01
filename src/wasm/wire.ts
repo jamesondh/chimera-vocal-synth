@@ -1,16 +1,16 @@
 /**
- * The engine's binary gesture records (layout version 3, crates/chimera-wasm/src/lib.rs): how
+ * The engine's binary gesture records (layout version 4, crates/chimera-wasm/src/lib.rs): how
  * gestures cross into the wasm engine on the audio thread, where JSON and TextEncoder are out of
- * reach. Each gesture uses 304 little-endian bytes. NaN marks an absent value.
+ * reach. Each gesture uses 312 little-endian bytes. NaN marks an absent value.
  */
 import type { Gesture } from "./types.ts";
 
-export const LAYOUT_VERSION = 3;
+export const LAYOUT_VERSION = 4;
 
 /** Control keys in the engine's order: the 17 articulators, then the source channels. */
 export const CONTROL_KEYS = [
   "jaw", "tbX", "tbY", "ttX", "ttY", "ttCurl", "root", "lipAp", "lipProt", "lipWidth", "labiodental", "velum", "larynx", "epilarynx", "ventricular", "lateral", "dorsum",
-  "abduction", "closure", "breath", "f0", "vibrato", "contact", "creak", "aspiration", "fauces",
+  "abduction", "closure", "breath", "f0", "vibrato", "contact", "creak", "aspiration", "fauces", "press",
 ] as const;
 const KEY_INDEX: Record<string, number> = Object.fromEntries(CONTROL_KEYS.map((k, i) => [k, i]));
 const LABEL_CAP = 24;

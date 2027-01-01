@@ -110,12 +110,14 @@ how long they aspirate (`vot`, voice onset time):
 | | 불 fire | 풀 grass | 뿔 horn |
 |---|---|---|---|
 | kind | lax | aspirated | tense |
-| written | [pʰ], `vot` 45 ms | [pʰ], `vot` 90 ms | [p˭], unaspirated |
+| written | [pʰ], `vot` 45 ms | [pʰ], `vot` 90 ms | [p˭], unaspirated, `tense` |
 | measured in the render (male; female within 3 ms) | 53 ms | 96 ms | 22 ms |
 
-Between voiced sounds a lax stop is voiced (아기 [agi]). Not modelled yet: the lower pitch that
-follows a lax stop (Seoul speakers rely on it as much as on aspiration; a start bend could carry
-it, untried) and the stiff voice of tense stops. A Korean speaker's ear is still wanted.
+`tense` also raises and narrows the larynx and presses the folds into the start of the vowel (the
+score's `press`), for ㅉ and ㅆ too. Lax ㅅ has a breath before the vowel instead (`vot` 52 ms), less
+of it on a fast note. Between voiced sounds a lax stop is voiced (아기 [agi]). Not modelled yet: the
+lower pitch that follows a lax stop (Seoul speakers rely on it as much as on aspiration; a start
+bend could carry it, untried). A Korean speaker's ear is still wanted.
 
 ## Japanese
 
@@ -340,6 +342,7 @@ Every front end writes the same thing, one sung syllable per sounding note:
   English's 50 ms). Each millisecond more or less than 50 moves the voice's return by a
   millisecond; the measured voice onset also depends on the place and the voice (the Korean table
   above: 45 asked gives 53–69 ms, 90 gives 96–110).
+- A voiceless stop, affricate or fricative may say `"tense": true` (Korean's fortis ones).
 - `nucleus`: one vowel, or a diphthong the planner knows (Japanese's ん is a nasal, held as a hum, and its っ before a vowel or at a word's end is a silent ʔ). Falling ones (aɪ eɪ aʊ oʊ ɔɪ əʊ) hold
   their first vowel and glide off at the note's end; rising ones (ia iɛ iɑ iʊ ua uo uɔ uɑ uə yɛ, with
   Mandarin's back u and ʊ: u̠a u̠ɔ u̠ɑ u̠ə iʊ̠, and er's əɝ aɝ) sing

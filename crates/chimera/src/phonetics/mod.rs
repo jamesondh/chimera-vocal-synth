@@ -70,6 +70,11 @@ pub struct Segment {
     /// vowel said with them part-open (IPA combining diaeresis below); None or false: modal
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub breathy: Option<bool>,
+    /// tense ("fortis") phonation: a voiceless stop, affricate or fricative said with the larynx
+    /// raised and constricted and the folds snapping shut at the release, so it has no breathy tail
+    /// and the vowel starts pressed (Korean ㄲ ㄸ ㅃ ㅉ ㅆ; IPA extensions' ͈); None or false: plain
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tense: Option<bool>,
     /// Spanish /l/ may release laterally into a following stop; false for other front ends.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub lateral_release: bool,

@@ -1,6 +1,6 @@
 /** Engine types as the UI sees them (the JSON shapes of the Rust engine's serde types). */
 export type ArticKey = "jaw" | "tbX" | "tbY" | "ttX" | "ttY" | "ttCurl" | "root" | "lipAp" | "lipProt" | "lipWidth" | "labiodental" | "velum" | "larynx" | "epilarynx" | "ventricular" | "lateral" | "dorsum";
-export type SourceKey = "abduction" | "closure" | "breath" | "f0" | "vibrato" | "contact" | "creak" | "aspiration" | "fauces";
+export type SourceKey = "abduction" | "closure" | "breath" | "f0" | "vibrato" | "contact" | "creak" | "aspiration" | "fauces" | "press";
 export type ControlKey = ArticKey | SourceKey;
 
 export interface Gesture {
@@ -175,6 +175,8 @@ export interface Segment {
   palatalized?: boolean;
   /** breathy voice: a voiced stop or affricate's release (IPA ʱ), or a vowel (combining diaeresis below) */
   breathy?: boolean;
+  /** tense ("fortis"): a voiceless stop, affricate or fricative said with a stiff, constricted larynx (Korean ㄲ ㄸ ㅃ ㅉ ㅆ) */
+  tense?: boolean;
   /** Spanish /l/ releases laterally into a following stop; false for other front ends */
   lateralRelease?: boolean;
   /** a vowel that is a glide off the vowel before it, reached over this long (s): one movement, not a second held vowel */
