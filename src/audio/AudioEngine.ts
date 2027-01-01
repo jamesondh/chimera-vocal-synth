@@ -30,8 +30,8 @@ const AVERAGE_S = 2;
 /** a reading counts as no more than this: a stall (a hidden tab, a laptop asleep, a busy moment)
  * mustn't alone make a fast device look slow, so it takes ~1 s of overload at least to fall back */
 const MOST = 1.5;
-/** how long a start or rebuild waits for the context to run */
-const RESUME_WAIT_MS = 3000;
+/** how long a start, a rebuild or a recording waits for the context to run */
+export const RESUME_WAIT_MS = 3000;
 /** the first moments' load is the wasm compiling, not the device's speed */
 const WARM_UP_MS = 2000;
 

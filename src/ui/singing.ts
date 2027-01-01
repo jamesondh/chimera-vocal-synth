@@ -436,6 +436,8 @@ export interface TuneHooks {
 let demoRun: TuneRun | null = null;
 /** bumped by every stop: a tune still waiting for audio or the dictionary then gives up */
 let demoToken = 0;
+/** ends the wait of a tune getting ready */
+let giveUp = () => {};
 
 function endDemo(): void {
   demoRun = null;
@@ -459,15 +461,19 @@ export async function playTune(id: string, body: BodyMix, ready?: () => Promise<
   if (!tune) return false;
   stopSinging();
   const token = demoToken;
-  await ready?.();
-  // the other languages read by rule: no English dictionary to wait for
-  if (useSing.getState().lang === "en")
-    try {
-      await g2p.load();
-    } catch {
-      // letter-to-sound rules
-    }
-  if (hasHan(useSing.getState().lyrics)) await zh.load().catch(() => {});
+  const waits = async () => {
+    await ready?.();
+    // the other languages read by rule: no English dictionary to wait for
+    if (useSing.getState().lang === "en")
+      try {
+        await g2p.load();
+      } catch {
+        // letter-to-sound rules
+      }
+    if (hasHan(useSing.getState().lyrics)) await zh.load().catch(() => {});
+  };
+  // stopped meanwhile: it says so now, not once a slow download is done
+  await Promise.race([waits(), new Promise<void>((r) => (giveUp = r))]);
   if (token !== demoToken) return false;
   const st = useSing.getState();
   // read again: the dictionary may have arrived since the words were typed
@@ -505,6 +511,7 @@ export async function playTune(id: string, body: BodyMix, ready?: () => Promise<
 
 function stopDemo(): void {
   demoToken++;
+  giveUp();
   const d = demoRun;
   if (!d) return;
   engine.stopSpeech();

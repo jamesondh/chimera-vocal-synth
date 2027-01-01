@@ -6,7 +6,7 @@
  * `drop` it (the player threw it away, or never got to record), or `lose` it and say so.
  */
 import { create } from "zustand";
-import { engine } from "../audio/AudioEngine.ts";
+import { engine, RESUME_WAIT_MS } from "../audio/AudioEngine.ts";
 import { canRecord, Clip, recording as face } from "../song/record.ts";
 import { useStore } from "./store.ts";
 import { LIVE_TUNE, onSingNoteOn, playTune, stopSinging, useSing } from "./singing.ts";
@@ -32,8 +32,8 @@ export const useTake = create<TakeState>(() => ({ take: "idle", pending: false, 
 const set = useTake.setState;
 const now = useTake.getState;
 
-/** a live take shorter than this (ms) that the system cuts off holds nothing worth keeping */
-const WORTH_KEEPING_MS = 1000;
+/** a live take the system cuts off with less sound than this (s) holds nothing worth keeping */
+const WORTH_KEEPING_S = 1;
 
 /** bumped by every start and stop: a start still waiting no longer counts */
 let request = 0;
@@ -41,9 +41,15 @@ let request = 0;
 let thrown = 0;
 /** notes played since the page loaded: one that comes while Live gets ready makes it wait again */
 let notes = 0;
-/** the clip recording now, if any, and the audio it listens to */
-let clip: Clip | null = null;
-let heard: AudioContext | null = null;
+
+/** what is being recorded: the clip, its file's name, and the audio it listens to, from its clock's time `from` */
+interface Recording {
+  clip: Clip;
+  name: string;
+  ctx: AudioContext;
+  from: number;
+}
+let on: Recording | null = null;
 
 /** the face screen's canvas (another one when 2D/3D is toggled) */
 const faceCanvas = () => document.querySelector<HTMLCanvasElement>(".screen.left canvas");
@@ -57,9 +63,6 @@ async function staged(n: number): Promise<void> {
   await new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())));
 }
 
-/** how long a press waits for audio the system has held (ms): its resume() may never settle */
-const RESUME_WAIT_MS = 3000;
-
 /** The audio, started. Started before, it may have been held since (a phone call): this press resumes it. */
 async function ready(): Promise<void> {
   const s = useStore.getState();
@@ -69,30 +72,34 @@ async function ready(): Promise<void> {
   if (!useStore.getState().started) throw new Error("no audio");
 }
 
+/** Let go of the recording, if any: whoever asks ends it. */
+function takeOff(): Recording | null {
+  const r = on;
+  on = null;
+  face.armed = false;
+  r?.ctx.removeEventListener("statechange", finish);
+  return r;
+}
+
 /** Stop recording or waiting to, with nothing to offer. A clip already being finished goes on. */
 function drop(): void {
-  face.armed = false;
-  clip?.cancel();
-  clip = null;
+  takeOff()?.clip.cancel();
   if (now().take !== "finishing") set({ take: "idle" });
 }
 
 function lose(why: unknown): void {
   console.warn("Record video:", why);
-  face.armed = false;
-  clip?.cancel();
-  clip = null;
+  takeOff()?.clip.cancel();
   set({ take: "idle", problem: `The recording failed. ${now().clip ? "Save has the one before it." : "Try again."}` });
 }
 
-/** Stop recording, and offer the clip (with a word on why it ends where it does, if the player didn't end it). */
-function keep(name: string, problem: string | null = null): void {
-  const c = clip;
-  if (!c) return;
+/** Offer the clip so far (with a word on why it ends where it does, if the player didn't end it). */
+function keep(problem: string | null): void {
+  const r = takeOff();
+  if (!r) return;
   const k = thrown;
-  clip = null;
   set({ take: "finishing" });
-  c.stop(name).then(
+  r.clip.stop(r.name).then(
     (file) => {
       if (thrown !== k) return;
       const before = now().clip;
@@ -103,30 +110,34 @@ function keep(name: string, problem: string | null = null): void {
   );
 }
 
+/**
+ * The recording ends here: Stop, another tab, the tune sung to its end, or the audio gone (the system
+ * took it, for a phone call, or it was rebuilt for a slow device). Whichever comes first, the audio
+ * itself says whether it was cut off: its event may still be on the way when the player presses Stop.
+ */
+function finish(): void {
+  if (!on) return;
+  const { ctx, from, name } = on;
+  const cutOff = ctx.state !== "running" || engine.ctx !== ctx;
+  if (!cutOff) keep(null);
+  else if (name === LIVE_NAME && ctx.currentTime - from > WORTH_KEEPING_S) keep("The sound was interrupted, so the video ends there.");
+  else lose(`the audio is ${ctx.state}`);
+  stopSinging();
+}
+
+const LIVE_NAME = "chimera-live";
+
 /** Record from now on; throws if there's no picture or no sound to record. */
-function begin(live: boolean): Clip {
+function begin(name: string): Recording {
   const audio = engine.recordStream();
   const ctx = engine.ctx;
   if (!ctx || !engine.running || !audio || !faceCanvas()) throw new Error("no picture or sound to record");
-  const c: Clip = new Clip(faceCanvas, audio, () => clip === c && lose("the recorder stopped by itself"));
-  const t0 = performance.now();
-  clip = c;
-  heard = ctx;
+  const clip: Clip = new Clip(faceCanvas, audio, () => on?.clip === clip && lose("the recorder stopped by itself"));
+  on = { clip, name, ctx, from: ctx.currentTime };
+  ctx.addEventListener("statechange", finish);
   face.armed = false;
   set({ take: "recording" });
-  // the system took the audio (a phone call), or it was rebuilt for a slow device: the sound ends here
-  const cut = () => {
-    if (clip !== c) return;
-    if (live && performance.now() - t0 > WORTH_KEEPING_MS) {
-      stopSinging();
-      keep("chimera-live", "The sound was interrupted, so the video ends there.");
-      return;
-    }
-    lose(`the audio is ${ctx.state}`);
-    stopSinging();
-  };
-  ctx.addEventListener("statechange", cut, { once: true });
-  return c;
+  return on;
 }
 
 /**
@@ -138,20 +149,20 @@ export function sing(id: string, record = false): void {
   const n = ++request;
   drop();
   set({ pending: true, problem: null });
-  let mine: Clip | null = null;
+  let mine: Recording | null = null;
   const hooks = !record
     ? {}
     : {
         onStart: () => {
           if (n !== request) throw new Error("cancelled");
-          mine = begin(false);
+          mine = begin(`chimera-${id}`);
         },
         onEnd: () => {
-          if (mine && clip === mine) keep(`chimera-${id}`);
+          if (mine && on === mine) finish();
         },
         onStop: () => {
-          if (!mine || clip !== mine) return;
-          if (engine.ctx === heard) drop();
+          if (!mine || on !== mine) return;
+          if (engine.ctx === mine.ctx) drop();
           else lose("the audio was rebuilt");
         },
       };
@@ -163,15 +174,17 @@ export function sing(id: string, record = false): void {
   const { body, register } = useStore.getState();
   playTune(id, body, record ? settled : ready, hooks, register)
     .then((sung) => {
-      if (!sung && record) throw new Error("the tune didn't start");
+      if (!sung) throw new Error("the tune didn't start");
+      if (n === request) set({ pending: false });
     })
     .catch((e) => {
       // the player's own Stop or next choice isn't a failure, and audio that didn't start says so itself
-      if (n !== request || !record) return;
-      if (useStore.getState().started) lose(e);
+      if (n !== request) return;
+      request++; // whatever it still waits for no longer counts
+      set({ pending: false });
+      if (record && useStore.getState().started) lose(e);
       else drop();
-    })
-    .finally(() => n === request && set({ pending: false }));
+    });
 }
 
 /** Stop the tune, or cancel one getting ready, and its clip. */
@@ -197,6 +210,7 @@ export async function armLive(): Promise<void> {
       heardNotes = notes;
       stopSinging();
       if (!(await engine.quiet(undefined, undefined, 0.7))) heardNotes = -1;
+      if (!engine.running) throw new Error("the audio isn't running");
     }
     if (n !== request) return;
     useSing.getState().setCursor(0);
@@ -210,9 +224,7 @@ export async function armLive(): Promise<void> {
 
 /** Stop the live take, and offer it. */
 export function finishLive(): void {
-  if (now().take !== "recording") return;
-  stopSinging();
-  keep("chimera-live");
+  finish();
 }
 
 /** Throw the live take away, even one being finished. */
@@ -237,7 +249,7 @@ onSingNoteOn(() => {
   notes++;
   if (now().take !== "armed") return;
   try {
-    begin(true);
+    begin(LIVE_NAME);
   } catch (e) {
     lose(e);
   }

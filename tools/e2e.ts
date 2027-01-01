@@ -1196,6 +1196,53 @@ const installMidiMock = () => {
   if ((await savedFile()) !== cutFile) errors.push("[live-video-edge] a take with no sound replaced the one before it");
   await note(false, 62);
   await resume();
+  // the player's Stop can come before the browser says the audio went
+  await arm();
+  await note(true, 62);
+  await page.waitForTimeout(250);
+  await page.evaluate(async () => {
+    await (window as unknown as { __chimeraEngine: { ctx: AudioContext } }).__chimeraEngine.ctx.suspend();
+    [...document.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Stop")?.click();
+  });
+  if (!(await lost.waitFor({ timeout: 5000 }).then(() => true, () => false))) errors.push("[live-video-edge] Stop on a take already cut off said nothing");
+  if ((await savedFile()) !== cutFile) errors.push("[live-video-edge] Stop on a take already cut off replaced the one before it");
+  await note(false, 62);
+  await resume();
+  // and it can go while Live is getting ready, a note sounding
+  await page.getByRole("button", { name: /^Record video$/ }).click();
+  await page.waitForTimeout(40);
+  await note(true, 62);
+  await page.waitForTimeout(60);
+  await page.evaluate(() => (window as unknown as { __chimeraEngine: { ctx: AudioContext } }).__chimeraEngine.ctx.suspend());
+  if (!(await lost.waitFor({ timeout: 2500 }).then(() => true, () => false))) errors.push("[live-video-edge] audio taken while getting ready: still waiting after 2.5 s");
+  await note(false, 62);
+  await resume();
+
+  // the clip doesn't open on the syllable sung before it, still flying off
+  await page.locator(".lyrics textarea").fill("apple banana");
+  await note(true, 62);
+  await page.waitForTimeout(300);
+  await page.getByRole("button", { name: /^Record video$/ }).click();
+  await page.getByRole("button", { name: /^Play a note…$/ }).waitFor({ timeout: 10000 });
+  const drawn = await page.evaluate(async () => {
+    const w = window as unknown as { __opening: string[]; __midiTest: { noteOn(m: number): void } };
+    w.__opening = [];
+    const fill = CanvasRenderingContext2D.prototype.fillText;
+    CanvasRenderingContext2D.prototype.fillText = function (this: CanvasRenderingContext2D, t: string, ...a: [number, number]) {
+      if (this.canvas.closest(".screen.left")) w.__opening.push(t);
+      return fill.call(this, t, ...a);
+    };
+    (document.querySelectorAll(".lyrics .syl")[2] as HTMLElement).click();
+    w.__midiTest.noteOn(64);
+    await new Promise((r) => setTimeout(r, 150));
+    CanvasRenderingContext2D.prototype.fillText = fill;
+    return [...new Set(w.__opening)];
+  });
+  logs.push(`[live-video-edge] words over the face as a take opens: ${drawn.join(" ")}`);
+  if (!drawn.length || drawn.some((t) => /^A/.test(t))) errors.push(`[live-video-edge] the face as a take opens says ${JSON.stringify(drawn)}`);
+  await note(false, 64);
+  await note(false, 62);
+  await page.getByRole("button", { name: /^Cancel$/ }).click();
 
   // 9. The audio rebuilt for a slow device: a take ends with what it has
   await arm();
@@ -1219,6 +1266,23 @@ const installMidiMock = () => {
   if (await page.getByRole("button", { name: /^Cancel$/ }).count()) await page.getByRole("button", { name: /^Cancel$/ }).click();
   await tuneSelect.selectOption("live");
   if (await lost.count()) errors.push("[live-video-edge] the failure message stayed after choosing another tune");
+
+  // a tune stopped while its words' dictionary is still downloading: the bar comes back at once
+  await page.route(/\.(gz|bin|txt|json)(\?|$)/, async (route) => {
+    await new Promise((r) => setTimeout(r, 6000));
+    await route.continue().catch(() => {});
+  });
+  await tuneSelect.selectOption({ label: "送别" });
+  await page.getByRole("button", { name: /^Record video$/ }).click();
+  await page.waitForTimeout(700);
+  const waiting = await page.getByRole("button", { name: /^Stop$/ }).count();
+  await page.getByRole("button", { name: "Finnish" }).click();
+  await page.waitForTimeout(300);
+  logs.push(`[live-video-edge] a slow dictionary: waiting ${waiting}`);
+  if (!waiting) errors.push("[live-video-edge] the slow dictionary case didn't wait for one");
+  if (!(await page.getByRole("button", { name: /^Sing$/ }).count())) errors.push("[live-video-edge] the button still says Stop for a tune cancelled while its dictionary loads");
+  await page.unroute(/\.(gz|bin|txt|json)(\?|$)/);
+  await tuneSelect.selectOption("live");
 
   // 10. Another tab mid-take: the capture ends, and the take is there on the way back
   const beforeLeaving = await savedFile();
