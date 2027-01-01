@@ -1200,6 +1200,10 @@ const installMidiMock = () => {
   await arm();
   await note(true, 62);
   await page.waitForTimeout(250);
+  // (news of the audio that finds it running, such as its coming back, ends nothing)
+  await page.evaluate(() => (window as unknown as { __chimeraEngine: { ctx: AudioContext } }).__chimeraEngine.ctx.dispatchEvent(new Event("statechange")));
+  await page.waitForTimeout(100);
+  if (!(await page.getByRole("button", { name: /^Stop$/ }).count())) errors.push("[live-video-edge] audio news while it runs ended the take");
   await page.evaluate(async () => {
     await (window as unknown as { __chimeraEngine: { ctx: AudioContext } }).__chimeraEngine.ctx.suspend();
     [...document.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Stop")?.click();

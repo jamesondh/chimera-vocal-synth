@@ -77,7 +77,7 @@ function takeOff(): Recording | null {
   const r = on;
   on = null;
   face.armed = false;
-  r?.ctx.removeEventListener("statechange", finish);
+  r?.ctx.removeEventListener("statechange", onAudioState);
   return r;
 }
 
@@ -110,6 +110,14 @@ function keep(problem: string | null): void {
   );
 }
 
+/** Whether the audio a recording listens to is gone: taken by the system, or rebuilt. */
+const cutOff = ({ ctx }: Recording) => ctx.state !== "running" || engine.ctx !== ctx;
+
+/** The audio's state changed. News of it coming back can arrive after the take began: that ends nothing. */
+const onAudioState = () => {
+  if (on && cutOff(on)) finish();
+};
+
 /**
  * The recording ends here: Stop, another tab, the tune sung to its end, or the audio gone (the system
  * took it, for a phone call, or it was rebuilt for a slow device). Whichever comes first, the audio
@@ -118,8 +126,7 @@ function keep(problem: string | null): void {
 function finish(): void {
   if (!on) return;
   const { ctx, from, name } = on;
-  const cutOff = ctx.state !== "running" || engine.ctx !== ctx;
-  if (!cutOff) keep(null);
+  if (!cutOff(on)) keep(null);
   else if (name === LIVE_NAME && ctx.currentTime - from > WORTH_KEEPING_S) keep("The sound was interrupted, so the video ends there.");
   else lose(`the audio is ${ctx.state}`);
   stopSinging();
@@ -134,7 +141,7 @@ function begin(name: string): Recording {
   if (!ctx || !engine.running || !audio || !faceCanvas()) throw new Error("no picture or sound to record");
   const clip: Clip = new Clip(faceCanvas, audio, () => on?.clip === clip && lose("the recorder stopped by itself"));
   on = { clip, name, ctx, from: ctx.currentTime };
-  ctx.addEventListener("statechange", finish);
+  ctx.addEventListener("statechange", onAudioState);
   face.armed = false;
   set({ take: "recording" });
   return on;
