@@ -29,7 +29,7 @@ use std::borrow::Cow;
 use super::english::{is_phrase_punct, split_keeping};
 use super::mandarin::MandarinLexicon;
 use super::syllables::{FrontEnd, Lang, lyrics_in};
-use super::{Intonation, Phrase, Segment, Syllable};
+use super::{Intonation, OralEnvelope, Phrase, Segment, Syllable};
 
 /// Spoken duration multiplier for a doubled Finnish consonant (`kk`, `tt`, `rr`, `ll`, …).
 const GEMINATE: f64 = 2.2;
@@ -177,7 +177,7 @@ fn diphthong_ipa(a: char, b: char) -> Option<(&'static str, Option<f64>)> {
 fn sung_geminate_dur(ipa: &str) -> Option<f64> {
     Some(match ipa {
         "r" => 0.165,
-        "l" | "l̪" => 0.175,
+        "l" | "l̺" => 0.175,
         "s" => 0.160,
         "t" | "t̪" | "p" | "k" | "h" => 0.155,
         "n" | "m" => 0.155,
@@ -191,6 +191,17 @@ fn sung_geminate_dur(ipa: &str) -> Option<f64> {
 /// `[tʰ]` breathy tail.
 const STOP_VOT: f64 = 0.012;
 
+/// Crisp oral gesture envelope for Finnish `/l/` (`l̺`), opting out of the planner's default
+/// consonant envelope (`0.03/0.018 s` ramps, `speed 1.3`, `0.045 s` release hold): a fast `4 ms`
+/// ramp-out with `speed 2.4` lets the tip release cleanly into `lu` (`luonto`, `kuuluttaa`) while
+/// a `20 ms` ramp-in keeps coda `/l/` (`hölmö`) clearly audible before a following labial/nasal.
+const FINNISH_L_ENVELOPE: OralEnvelope = OralEnvelope {
+    ramp_in: Some(0.020),
+    ramp_out: Some(0.004),
+    speed: Some(2.4),
+    release_hold: Some(0.0),
+};
+
 fn seg_consonant(ipa: &str) -> Segment {
     let stop = matches!(ipa, "p" | "t" | "t̪" | "k");
     Segment {
@@ -198,6 +209,7 @@ fn seg_consonant(ipa: &str) -> Segment {
         aspirated: stop.then_some(true),
         vot: stop.then_some(STOP_VOT),
         short_ramp: stop.then_some(true),
+        oral_envelope: (ipa == "l̺").then_some(FINNISH_L_ENVELOPE),
         ..Default::default()
     }
 }
@@ -271,7 +283,7 @@ fn single_consonant(c: char) -> Vec<Segment> {
         'g' => vec![seg_consonant("g")],
         'h' => vec![seg_consonant("h")],
         'j' => vec![seg_consonant("j")],
-        'l' => vec![seg_consonant("l̪")],
+        'l' => vec![seg_consonant("l̺")],
         'm' => vec![seg_consonant("m")],
         'n' => vec![seg_consonant("n")],
         'r' => vec![seg_consonant("r")],
@@ -584,7 +596,7 @@ fn sung_syllables(typed: &str) -> Vec<Syllable> {
         {
             prev.coda.pop();
             next.onset[0].dur = Some(dur);
-        } else if matches!(last_coda.ipa.as_str(), "p" | "t" | "t̪" | "k") && matches!(first_onset.ipa.as_str(), "l" | "l̪") && first_onset.dur.is_none() {
+        } else if matches!(last_coda.ipa.as_str(), "p" | "t" | "t̪" | "k") && matches!(first_onset.ipa.as_str(), "l" | "l̺") && first_onset.dur.is_none() {
             next.onset[0].dur = Some(0.088);
         } else if last_coda.ipa == "r" && last_coda.dur.is_none() {
             // Coda `r` before a following onset consonant (`tur-ma`, `ker-ta`, `per-he`) needs
@@ -617,9 +629,9 @@ impl FrontEnd for Finnish {
     }
 }
 
-/// Across word boundaries (`Revontulet leiskuvat`): give a Finnish dental `l̪` onset enough room
+/// Across word boundaries (`Revontulet leiskuvat`): give a Finnish apical `l̺` onset enough room
 /// after a voiceless stop coda (`p / t̪ / k`) so the stop's release tail doesn't mask it.
-/// Scoped strictly to `l̪` so mixed-script words (e.g. Cyrillic `кот лес`) keep their own timing.
+/// Scoped strictly to `l̺` so mixed-script words (e.g. Cyrillic `кот лес`) keep their own timing.
 pub(crate) fn adjust_boundaries(out: &mut [Syllable]) {
     for i in 0..out.len().saturating_sub(1) {
         if out[i].phrase_end {
@@ -628,7 +640,7 @@ pub(crate) fn adjust_boundaries(out: &mut [Syllable]) {
         let stop_coda = out[i].coda.last().is_some_and(|c| matches!(c.ipa.as_str(), "p" | "t̪" | "k"));
         if stop_coda
             && let Some(on) = out[i + 1].onset.first_mut()
-            && on.ipa == "l̪"
+            && on.ipa == "l̺"
             && on.dur.is_none()
         {
             on.dur = Some(0.088);
