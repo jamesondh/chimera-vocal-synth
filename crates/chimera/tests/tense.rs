@@ -72,9 +72,9 @@ fn a_source_change_in_a_tense_consonant_keeps_the_press() {
     let t = v.clock;
     v.schedule(&[Gesture::new(t + 0.01, t + 0.2, 0.02, 0.02, 4.0, Targets::default().with(ControlKey::PRESS, 1.0))]);
     v.render(&mut buf);
-    let pressed = v.glottis.params.open_quotient;
+    let pressed = (v.glottis.params.open_quotient, v.glottis.params.amplitude);
     v.set_source(&SourcePatch { pressure: Some(7.3), ..Default::default() });
-    assert_eq!(v.glottis.params.open_quotient, pressed);
+    assert_eq!((v.glottis.params.open_quotient, v.glottis.params.amplitude), pressed);
 }
 
 /// The larynx target was absolute, so it pulled the larynx down for a vowel said with it higher.
@@ -163,7 +163,7 @@ fn a_tense_consonant_presses_past_a_glide_into_the_vowel() {
             let t = labelled(&p.gestures, "tense")[0];
             let glide = p.segments.iter().position(|s| (s.t0..s.t1).contains(&t.t0)).unwrap() + 1;
             let vowel = &p.segments[glide + 1];
-            assert!(t.t1 > vowel.t0 + 0.005 && t.t1 <= vowel.t1, "{word} at {bpm}: {} for a vowel {}-{}", t.t1, vowel.t0, vowel.t1);
+            assert!(t.end() > vowel.t0 + 0.04 && t.end() <= vowel.t1 + 1e-9, "{word} at {bpm}: {}-{} for a vowel {}-{}", t.t1, t.end(), vowel.t0, vowel.t1);
         }
     }
 }
@@ -201,7 +201,7 @@ fn nothing_of_the_press_outlives_its_note() {
         v.render(&mut [0.0; 9600]);
         reference.render(&mut [0.0; 14400]);
         let (g, own) = (v.glottis.params, reference.glottis.params);
-        assert_eq!((g.press, g.open_quotient, g.closure_sharpness, g.skew), (0.0, own.open_quotient, own.closure_sharpness, own.skew), "{how}");
+        assert_eq!((g.press, g.amplitude, g.open_quotient, g.closure_sharpness, g.skew), (0.0, own.amplitude, own.open_quotient, own.closure_sharpness, own.skew), "{how}");
     }
 }
 
@@ -228,6 +228,8 @@ fn the_vowel_does_not_dip_after_a_tense_consonant() {
         let p = sung(block, 2.0, 90.0);
         let vowel = p.segments.last().unwrap().t0;
         let mut v = HumanVoice::new(48_000.0, BODY_MALE, 2);
+        // sung as `chimera render` sings: louder than the default, so nearer the limiter
+        v.set_source(&SourcePatch { pressure: Some(9.0), tension: Some(0.55), ..Default::default() });
         v.schedule(&p.gestures);
         let mut y = vec![0.0f32; 48_000 * 2];
         v.render(&mut y);
@@ -237,5 +239,24 @@ fn the_vowel_does_not_dip_after_a_tense_consonant() {
         };
         let dip = level(vowel + 0.5, vowel + 0.7) - level(vowel + 0.09, vowel + 0.17);
         assert!(dip < 2.5, "{block}: {dip:.1} dB");
+    }
+}
+
+/// What the press and ㅅ's breath measure as the vowel: all of a diphthong, and never a sound that isn't one.
+#[test]
+fn the_press_follows_a_diphthong_and_stops_at_a_glide_with_no_vowel() {
+    let hard = |ipa: &str| Segment { tense: Some(true), ..Segment::new(ipa) };
+    let dur = |ipa: &str, d: f64| Segment { dur: Some(d), ..Segment::new(ipa) };
+    let until = |after: Vec<Segment>| {
+        let p = plan(&[vec![hard("k")], after].concat());
+        (tense(&p)[0].t1, p)
+    };
+    let (t, _) = until(vec![dur("ia", 0.2)]);
+    let (plain, _) = until(vec![dur("a", 0.2)]);
+    assert!((t - plain).abs() < 1e-9, "ia {t}, a {plain}");
+    for after in [vec![dur("j", 0.04), Segment::new("t")], vec![dur("w", 0.03), dur("j", 0.03)]] {
+        let n = after.iter().filter(|s| s.ipa != "t").count();
+        let (t, p) = until(after);
+        assert!(t <= p.segments[n].t1, "{t} past {}", p.segments[n].t1);
     }
 }

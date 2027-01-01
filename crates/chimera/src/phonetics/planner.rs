@@ -387,6 +387,8 @@ const TENSE_LARYNX: f64 = 0.35;
 const TENSE_EPILARYNX: f64 = 0.6;
 const TENSE_INTO_VOWEL: f64 = 0.06;
 const TENSE_RAMP_OUT: f64 = 0.01;
+/// The press and the larynx let go over this long (s).
+const TENSE_LET_GO: f64 = 0.05;
 /// A breath longer than a fricative's own (Korean's lax ㅅ) takes at most this share of its vowel,
 /// past the vowel's first 80 ms (s): on a fast note it took all of it, and 사싸 lost its first vowel.
 const BREATH_SHARE: f64 = 0.25;
@@ -703,9 +705,16 @@ fn append_timed<'a>(
         let k2 = 1.0; // abduction is body-scaled in the voice
         let tense = s.tense == Some(true) && def.voicing == Voicing::Voiceless && matches!(def.manner, Manner::Stop | Manner::Affricate | Manner::Fricative);
         let mut voiced_again = t1; // when the folds are back, after an aspirated release
-        // the end of the vowel this consonant begins, past a glide (뼈); of whatever comes next if it's no vowel
+        // the end of the vowel this consonant begins, past a glide (뼈) and with all of a diphthong; if no
+        // vowel follows, of the glides or whatever comes next
         let glides = segs[i + 1..].iter().take_while(|n| n.def.as_ref().is_some_and(|d| d.manner == Manner::Approximant)).count();
-        let sung_to = times.get(i + 1 + glides).or(times.get(i + 1)).map_or(f64::MAX, |n| n.t1);
+        let mut last = i + 1 + glides;
+        if segs.get(last).is_some_and(|n| n.vowel.is_some()) {
+            last += segs[last + 1..].iter().take_while(|n| n.glide_from).count();
+        } else if glides > 0 {
+            last -= 1;
+        }
+        let sung_to = times.get(last).map_or(f64::MAX, |n| n.t1);
         if def.glottal == Some(Glottal::Open) {
             // the folds close 10 ms before the span's end: with the lungs' port fixed, /h/ is 4-5 dB louder and MFA
             // reads it about that much longer than the speakers' (hill-climb log, experiment 32)
@@ -787,12 +796,13 @@ fn append_timed<'a>(
         // stiff and pressed
         if tense {
             let vowel = segs[i..].iter().chain(segs[..i].iter().rev()).find_map(|s| s.vowel.as_ref());
-            let until = js_min(voiced_again + TENSE_INTO_VOWEL, sung_to);
+            // let go by the vowel's end where there's room, so a fast note's press stays out of the next
+            let until = js_min(voiced_again + TENSE_INTO_VOWEL, js_max(js_min(voiced_again, sung_to), sung_to - TENSE_LET_GO));
             let tg = Targets::default()
                 .with(ArticKey::Larynx, vowel.and_then(|v| v.get(ArticKey::Larynx)).unwrap_or(0.0) + TENSE_LARYNX)
                 .with(ArticKey::Epilarynx, TENSE_EPILARYNX)
                 .with(ControlKey::PRESS, 1.0);
-            gestures.push(Gesture::new(t0, until, 0.04, 0.05, 4.0, tg).label("tense"));
+            gestures.push(Gesture::new(t0, until, 0.04, TENSE_LET_GO, 4.0, tg).label("tense"));
         }
         // a breathy-voiced release (Hindi bʱ): the folds part as the closure lets go and stay
         // apart into the start of the vowel
