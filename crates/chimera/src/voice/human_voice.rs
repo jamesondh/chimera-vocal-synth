@@ -55,6 +55,9 @@ pub const SCORE_GLIDE: f64 = 0.03;
 /// How much tension a full `press` gesture adds to the performer's (0.5 → 0.9: an open quotient
 /// 0.14 shorter and a closure nearly as abrupt as the model allows)
 const PRESS_TENSION: f64 = 0.4;
+/// How much smaller a full press makes the pulse: tense voice lets less air through. Without it the
+/// pressed onset hit the output limiter, and the vowel dipped 5 dB for 150 ms after it.
+const PRESS_AMPLITUDE: f64 = 0.4;
 
 /// Vocal effort from the lung pressure (cmH₂O). The folds read 0.8 less than the lungs while the
 /// lungs' port took its share, so `(lungs − 3)/10` was this law on the same folds' pressure. The port's fix
@@ -427,7 +430,7 @@ impl HumanVoice {
         let k2 = self.airway.body.scale * self.airway.body.scale;
         // the pulse's peak area is the vibrating fold's length by how far its edge swings
         let body = self.airway.body;
-        g.amplitude = 0.17 * body.fold_length * body.scale * (if s.voiced { 1.0 } else { 0.0 });
+        g.amplitude = 0.17 * body.fold_length * body.scale * (if s.voiced { 1.0 } else { 0.0 }) * (1.0 - PRESS_AMPLITUDE * g.press);
         // A source change in the middle of a scored note keeps what the score has put on the
         // abduction, the vibrato and the effort (the control step sets them again): dropping them
         // until that step made a stream of changes (aftertouch) crackle.

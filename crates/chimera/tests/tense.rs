@@ -220,3 +220,22 @@ fn a_pressed_note_is_the_same_whatever_the_block_size_and_holds_at_16_khz() {
     assert_eq!(run(48_000.0, 127), run(48_000.0, 512));
     run(16_000.0, 128);
 }
+
+/// The pressed onset was loud enough for the output limiter, which then held the vowel down.
+#[test]
+fn the_vowel_does_not_dip_after_a_tense_consonant() {
+    for block in ["싸", "까", "빠"] {
+        let p = sung(block, 2.0, 90.0);
+        let vowel = p.segments.last().unwrap().t0;
+        let mut v = HumanVoice::new(48_000.0, BODY_MALE, 2);
+        v.schedule(&p.gestures);
+        let mut y = vec![0.0f32; 48_000 * 2];
+        v.render(&mut y);
+        let level = |a: f64, b: f64| {
+            let s = &y[(a * 48_000.0) as usize..(b * 48_000.0) as usize];
+            10.0 * (s.iter().map(|x| (x * x) as f64).sum::<f64>() / s.len() as f64).log10()
+        };
+        let dip = level(vowel + 0.5, vowel + 0.7) - level(vowel + 0.09, vowel + 0.17);
+        assert!(dip < 2.5, "{block}: {dip:.1} dB");
+    }
+}
