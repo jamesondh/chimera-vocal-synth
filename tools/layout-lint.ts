@@ -57,6 +57,9 @@ export const VIEWPORTS: { w: number; h: number; fit?: boolean }[] = [
   { w: 1920, h: 1080 },
   { w: 2560, h: 1440 },
 ];
+/** the widths that also record a clip in Sing, which takes real time: a phone, a small laptop (the
+ * clip's Share and Save take a row of their own at both) and the window every tab must fit */
+const CLIP_WIDTHS = [375, 1280, 1728];
 const MODES = ["play", "speak", "sing", "bestiary", "beatbox"] as const;
 /** with `--plugin` and `--url` of the UI harness: the window sizes and modes the plugin has */
 const PLUGIN_VIEWPORTS: { w: number; h: number }[] = [
@@ -463,7 +466,7 @@ async function main() {
         if (await stop.count()) await stop.click();
         await page.locator(".lyrics textarea").fill("one two");
         const video = page.getByRole("button", { name: /^Record video$/ });
-        if (await video.count()) {
+        if ((only || CLIP_WIDTHS.includes(w)) && (await video.count())) {
           await video.click();
           // a whole song, recorded in real time on a CPU-drawn WebGL: slow when the machine is busy
           await page.getByRole("link", { name: /^Save$/ }).waitFor({ timeout: 90000 });
@@ -497,6 +500,8 @@ async function main() {
       }
     }
     await page.close();
+    // CI stops a run that takes too long: this says how far it got
+    console.log(`${w}x${h} done, ${views} views so far, ${Math.round(performance.now() / 1000)} s`);
   }
   await browser.close();
   await server?.close();
